@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.13 (2026-11-30)
+
+- Updated dependencies and docs.
+
 ## 0.6.12 (2026-11-25)
 
 - Retain a read-only library witness for settled foreground launches at supported local Docker endpoints.
