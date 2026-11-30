@@ -148,7 +148,7 @@ uv run build-dashboard.py
 #### Updating Dependencies
 
 Every dependency has a 7 day cooldown: `exclude-newer = "7 days"` under `[tool.uv]` in `pyproject.toml`, and `minimumReleaseAge: 10080` (minutes) in `dashboard/pnpm-workspace.yaml`.
-An update never applies a major version upgrade. Collect each one, check whether its peers allow it, and report it at the end.
+An update tries each new major version and keeps it when the checks pass with no or small code changes. Report each one held back, with whether its peers allow it.
 
 ##### Dependabot
 
@@ -166,20 +166,29 @@ An update never applies a major version upgrade. Collect each one, check whether
 
 1. Digital Twin Universe is also a library, so runtime dependencies and extras take wide ranges that other projects can share. Each is capped at the next major, for example `"mcp>=2.3,<3.0"`, and a 0.x package at `<1.0.0`, for example `"fastapi>=0.141.1,<1.0.0"`. A lower cap is only for a release known to break Digital Twin Universe, with the reason here. `certifi` has calendar versions and no cap. Dev dependencies need no cap; keep the ones they have.
 1. For each PyPI dependency in `[project.dependencies]`, `[project.optional-dependencies]`, and `[dependency-groups]`, find the latest version. Read `https://pypi.org/pypi/<name>/json` and take the newest non-prerelease, non-yanked release whose earliest file upload is at least 7 days old. Do not trust the top of the PyPI history page; it ignores the cooldown.
-1. Raise each floor that is behind to that version, keeping the form the entry already uses (`>=2.13,<3.0` stays two-part, `>=0.141.1,<1.0.0` stays three-part). Never raise a cap: a latest version at or past the cap is a major upgrade to report.
+1. Keep each floor, so projects that install Digital Twin Universe keep their choices. Raise one only when a release its range allows breaks Digital Twin Universe, or the code uses a feature a newer release added, keeping the form the entry already uses (`>=2.13,<3.0` stays two-part, `>=0.141.1,<1.0.0` stays three-part).
+1. When the latest version is at or past the cap, try it: move the cap to the next major after it, keeping `<1.0.0` for a 0.x package. Keep the new cap when `uv lock --upgrade`, `prek run --all-files`, and `uv run pytest` pass with no or small code changes. Otherwise restore the cap and report the blocker.
 1. `amplifier-agent`, the one git dependency, follows its default branch and has no cooldown, so `uv lock --upgrade` below moves it to its latest commit.
-1. Update `uv_build` under `[build-system]` to its latest version at least 7 days old, moving its cap with it. It is the one exception to the cap rule.
+1. `uv_build` under `[build-system]` is capped at its next minor, the one exception to the cap rule. When its latest version at least 7 days old is past the cap, move the cap to the minor after it.
 1. `exclude-newer-package` exempts a package from the cooldown for a security fix. Remove each entry whose comment condition now holds.
 1. Run `uv lock --upgrade`. It respects the cooldown and the caps, and moves transitive dependencies too. Do this even when `pyproject.toml` did not change.
 1. Run `uv tree --outdated` and read every `(latest: ...)`. Each is a major held back by our cap, or a transitive dependency held back by a dependent's range, which `uv tree --invert --package <name>` names. Report each.
 1. Run `uv sync --frozen --all-extras --all-groups`.
+1. Check the floors in a throwaway copy, so this repository's `uv.lock` and `.venv` stay as they are. Raise each floor that fails, as above, then delete the copy:
+
+   ```bash
+   cp -r . /tmp/dtu-floors && rm -rf /tmp/dtu-floors/.venv
+   uv sync --directory /tmp/dtu-floors --resolution lowest-direct --all-extras --all-groups
+   uv run --directory /tmp/dtu-floors --no-sync pytest
+   ```
+
 1. Run `uv build --wheel -o temp/dist` and confirm the wheel still holds `SMART_TOOL.md`, `capabilities/dashboard/static/`, and `adapters/static/mcp_app.html`. Delete `temp/dist` after.
 1. `.pre-commit-config.yaml` only has local hooks, so it has no hook versions to bump. If a remote hook repository is ever added, bump its `rev` to its latest release the same way.
 
 ##### Dashboard
 
 1. Run `pnpm --dir dashboard outdated`. Its Latest column already respects the cooldown.
-1. Note every row whose Latest is a new major (for example `typescript` 6 to 7). For each, check its peers with `pnpm view <package>@<version> peerDependencies`, and the peer ranges of the packages that depend on it, so the report can say whether it is possible today. A common blocker is `typescript-eslint` capping `typescript`.
+1. Note every row whose Latest is a new major (for example `typescript` 6 to 7). For each, check its peers with `pnpm view <package>@<version> peerDependencies`, and the peer ranges of the packages that depend on it. A common blocker is `typescript-eslint` capping `typescript`.
 1. Update everything else, excluding each major by name:
 
    ```bash
@@ -188,13 +197,14 @@ An update never applies a major version upgrade. Collect each one, check whether
 
    Read the output for peer dependency warnings, especially across the React, Vite, and ESLint packages.
 1. Run `pnpm --dir dashboard update <package>` for each excluded major, so it still moves to the newest release within its current range.
+1. Try each major its peers allow with `pnpm --dir dashboard add <package>@^<version>` (`-D` for a dev dependency). Keep it when `uv run build-dashboard.py` and `uv run pytest` pass with no or small code changes. Otherwise restore `dashboard/package.json` and `dashboard/pnpm-lock.yaml` and report it.
 1. If `dashboard/pnpm-workspace.yaml` has `overrides`, make sure each still matches the updated versions, then run `pnpm --dir dashboard install`.
 1. Set `packageManager` in `dashboard/package.json` to the newest pnpm release in its major that is at least 7 days old, from `pnpm view pnpm time --json`.
 1. Run `uv run build-dashboard.py`. It installs from the lock file, lints, formats, type checks, and compiles the host page and sandbox into `src/digital_twin_universe/capabilities/dashboard/static/` and the view into `src/digital_twin_universe/adapters/static/mcp_app.html`. Those compiled files are committed, so they are part of the change.
 
 ##### GitHub Actions
 
-1. For each `uses:` in `.github/workflows/*.yml`, find the newest release in its current major that is at least 7 days old. The list is not in version order, since some actions also release older majors:
+1. For each `uses:` in `.github/workflows/*.yml`, find the newest release that is at least 7 days old. Move to a new major only when its release notes show no breaking change for how the workflows use it; otherwise take the newest in the current major and report it. The list is not in version order, since some actions also release older majors:
 
    ```bash
    gh release list -R <owner>/<repo> --exclude-pre-releases --json tagName,publishedAt --jq '.[] | [.tagName, .publishedAt] | @tsv'
