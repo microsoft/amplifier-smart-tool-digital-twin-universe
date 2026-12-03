@@ -176,6 +176,7 @@ def test_corrupt_receipt_is_discoverable_without_hiding_healthy_records(tmp_path
     (broken / state.RECORD_FILE).write_text('{"partial":')
     with runtime.configured(config):
         assert [value.id for value in state.read_all()] == [healthy.id]
+        assert [value.id for value in state.read_recorded()[1]] == ["dtu-broken"]
     assert lib.recorded_ids(config) == ["dtu-broken", healthy.id]
     with pytest.raises(DigitalTwinUniverseError) as caught:
         lib.status("dtu-broken", config)
@@ -490,8 +491,6 @@ def test_cli_endpoint_option_uses_library_configuration(
 
     def call(*args: Any, config: BackendConfig | None = None, **kwargs: Any) -> Any:
         observed.append(config)
-        if capability == "list_universes":
-            return []
         if capability == "shell":
             return 0
         return SimpleNamespace(model_dump_json=lambda **kwargs: "{}", complete=True, exit_code=0)

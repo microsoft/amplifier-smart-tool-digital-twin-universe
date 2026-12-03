@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.7.0 (2026-12-03)
+
+- Breaking: `list_universes` returns a `UniverseList` with `universes` and `unreadable`, the universes whose record it cannot read. `list` prints it as a JSON object instead of an array, and the MCP tools `list_universes` and `open_dashboard` return the same object.
+- Breaking: `adapters.mcp.create_server` takes the functions its tools call, and `adapters.mcp.run_stdio` is removed. Use `lib.mcp_server()`.
+- Breaking: the `copilot` extra installs `microsoft-copilot-sdk` 2.x. It replaces `github-copilot-sdk` 1.x, which is deprecated. The two SDKs cannot be in one environment: both install with no error, and one of them stops working.
+  - Most installs need no action. `uv tool install` replaces the old SDK. Amplifier Agent with OpenAI or Anthropic models uses neither SDK.
+  - A project that needs the old SDK, such as one that installs `amplifier-agent[github-copilot]`, has three options:
+    - Use digital-twin-universe as a tool (`uv tool install`), which keeps it in an environment of its own.
+    - Install digital-twin-universe without the `copilot` extra, and name the agent provider on each model-backed call, for example `--agent-provider amplifier-agent`.
+    - Stay on digital-twin-universe 0.6.13.
+- Breaking: `install --yes` refuses a saved plan made through another agent provider with `install-provider-changed`, before any step runs, instead of applying it without a repair round. The remedy gives the commands to apply it with that provider or to plan again.
+- `lib.mcp_server()` returns the MCP server, to serve over any MCP transport.
+- `destroy` and `stop` results carry `complete` in their JSON. The dashboard reads it instead of deciding on its own.
+- `validate-profile` and `launch` fail with `docker-unavailable` and its remedy when Docker is not installed, instead of a traceback.
+- `git-missing` tells the caller to install Git.
+- `profile-rejected` names the draft directory that `create-profile` leaves.
+- `file-pull` with a `--source` that ends in `/.` reports the directory the contents went into.
+- `destroy` removes a universe whose record cannot be read, the ones `list` reports as `unreadable`. It needs `--docker-host` when the record cannot give its Docker endpoint, and it never rewrites the record.
+- `state-unreadable` and `state-identity-mismatch` name the record and point to `destroy`. A record that is not UTF-8 is `state-unreadable` instead of a traceback.
+- `--help` leaves the tool's own install and upgrade commands to the README and the Agent Skill.
+- The default model is `gpt-6.2-sol` on `copilot` and `codex`, and `openai/gpt-6.2-sol` on `amplifier-agent`, instead of `gpt-6.1-sol`.
+- Updated Amplifier Agent to 0.31.0.
+- Updated docs.
+
 ## 0.6.13 (2026-11-30)
 
 - Updated dependencies and docs.

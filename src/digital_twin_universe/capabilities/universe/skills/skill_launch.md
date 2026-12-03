@@ -3,8 +3,9 @@
 result carries the universe id that `exec`, `file-push`, `file-pull`, `status`, and `destroy`
 take.
 
-Use it whenever you need the twin running. Each call launches a new universe with a new id, even
-from the same profile; reuse a running one from `list` instead of launching twice. The universe
+Use it whenever you need the twin running. Without `operation_id`, each call launches a new
+universe with a new id, even from the same profile; reuse a running one from `list` instead of
+launching twice. A repeated call with the library's `operation_id` never launches a second one. The universe
 keeps running after this command exits, until `destroy`. Destroy what you launch.
 
 The commands below are examples. `hello`, `copilot-cli`, and `amplifier-modules-dtu` are profiles
@@ -47,7 +48,7 @@ every finding code.
 
 ## What a launch leaves behind
 
-The id is `dtu-<profile name>-<4 hex digits>`. It is also the Compose project name, so
+The id is `dtu-<profile name>-<32 hex digits>`, or `dtu-op-<32 hex digits>` with `operation_id`. It is also the Compose project name, so
 `docker compose -p <id> ps` and `logs` reach the same stack, and container names start with it.
 Pass the id itself, not a container name, to the other commands.
 
@@ -69,6 +70,16 @@ only starts them.
 - `--timeout-seconds N`: how long Compose waits for services to become healthy. Defaults to 600.
   A profile with an overlay is brought up in two passes, the overlay's services first, and each
   pass gets the full timeout.
+- `operation_id`, library only: a caller-owned launch identity, 1 to 512 characters, so a retry
+  after a timeout or crash does not create a second universe. The id derives from it and the
+  state root; `launch_id(operation_id, config=None)` returns it without Docker. A repeat with the
+  same `operation_id` and `profile` returns that universe, measured now, once it reached `ready`;
+  otherwise it raises `operation-incomplete` and replays nothing: inspect it with `status`, then
+  `stop` or `destroy` it. A different `profile` raises `operation-conflict`, and a destroyed one
+  `operation-removed`. Use a new `operation_id` only for new work.
+- `config`, library only: a `BackendConfig` with `state_root`, a directory used in place of
+  `~/.digital-twin-universe/universes/`, and `docker_host`, the Docker endpoint the universe is
+  pinned to.
 
 ## Result
 
@@ -89,3 +100,7 @@ only starts them.
   Ports of other services are not reported.
 - `state_path`: the universe's directory under `~/.digital-twin-universe/universes/`.
 - `created_at`: when it was launched, in UTC.
+- `operation_id`: the launch's `operation_id`, or null without one.
+- `phase`: the record's lifecycle step: `allocated`, `launching`, `ready`, `failed`, `stopping`,
+  `stopped`, or `destroying`. A successful launch returns `ready`.
+- `expected_services`: the services the launch brings up, the overlay's included.

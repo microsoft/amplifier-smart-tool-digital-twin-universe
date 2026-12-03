@@ -1,7 +1,7 @@
 ---
 smart_tool_format: 1
 name: digital-twin-universe
-version: 0.6.13
+version: 0.7.0
 description: >-
   Stands up an isolated, realistic environment from a profile on Docker Compose so software can be cloned, installed, run, and experienced like a real user would, without touching the host. Use when passing tests on your machine is not enough evidence and code must be exercised as though actually deployed
 use_cases:
@@ -74,6 +74,16 @@ Stands up an isolated, realistic environment from a profile on Docker Compose so
   they already were.
 - A host must stay untouched: no DNS changes, no firewall rules, no daemons beyond Docker.
 
+Not for:
+
+- Tests that already give enough evidence on the host. A universe costs an image build and a
+  launch; use one when the code has to run as it is deployed.
+- Sandboxing untrusted code. A twin is a container and a profile is trusted Compose
+  configuration: host mounts, privileged containers, and builds can reach the host.
+- Software that needs its own kernel or systemd as PID 1. A twin is a container, not a VM.
+- Deploying or hosting software. Universes are disposable and run on the local Docker, not on
+  remote or multiple hosts.
+
 ## Command surfaces
 
 Deterministic commands run with no model provider configured. Today those are `check`,
@@ -139,45 +149,6 @@ promotion refuses an existing final profile. Add `--keep` to leave the verified 
 and get its id and URLs back. It costs a few minutes and a model call per attempt; for a profile you can
 write from the examples, `validate-profile` and `launch` are enough.
 
-## Install
-
-```bash
-# as a CLI
-uv tool install "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
-
-# as a library, from another project
-uv add "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
-
-# once, without installing
-uvx --from "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13" digital-twin-universe --help
-```
-
-`[all]` brings every agent provider the model-backed capabilities run through. Alternatives:
-
-```bash
-# Only the GitHub Copilot agent provider
-uv tool install "digital-twin-universe[copilot] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
-# Only the Amplifier Agent agent provider
-uv tool install "digital-twin-universe[amplifier-agent] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
-# Only the Codex agent provider
-uv tool install "digital-twin-universe[codex] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
-# Only the Claude agent provider
-uv tool install "digital-twin-universe[claude] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
-# Deterministic capabilities only
-uv tool install git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13
-```
-
-Verify with `digital-twin-universe manifest`, which needs no credentials. Each release is a `v<version>` tag
-and an install stays on its tag, so `uv tool upgrade` does not move it. To upgrade, find the newest release:
-
-```bash
-git ls-remote --tags --refs --sort=-v:refname https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe "v*" | head -1
-```
-
-If it is newer than `digital-twin-universe --version`, run the install command again with that tag and the extras
-`uv tool list --show-extras` reports, or `uv add` again with the new tag for a library. Update the skill with
-`npx skills add microsoft/amplifier-smart-tool-digital-twin-universe#<tag>`.
-
 ## Prerequisites
 
 Docker is what universes are built on: `digital-twin-universe check` reports whether it is present and
@@ -199,9 +170,12 @@ remains. No step prompts on stdin. Partial installation is reported, not rolled 
 
 Universe operations need Docker. Repository publishing and `export-repository-snapshot` additionally need Git
 and safe no-follow reads (Linux/WSL/macOS); snapshot archive export itself needs no Docker.
-Model-backed capabilities run through an agent
-provider, picked with `--agent-provider`, or the first installed of `copilot`,
-`amplifier-agent`, `codex`, and `claude` when omitted:
+Model-backed capabilities run through an agent provider. `--agent-provider` names it. When omitted,
+it is the first one installed, in the order `copilot`, `amplifier-agent`, `codex`, `claude`, whether or
+not that one is signed in, so an `[all]` install runs through `copilot` until another is named. Each
+provider has a default model, changed with `--model`; `install --help` and `create-profile --help` name
+them. Each provider is an extra of the package of the same name, and `[all]` brings every one; signing
+in alone does not install it:
 
 - `copilot`: GitHub Copilot, signed in as the GitHub CLI's user. `gh` must be installed and
   `gh auth login` completed with an account that has a Copilot subscription.

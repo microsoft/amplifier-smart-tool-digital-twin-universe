@@ -172,7 +172,7 @@ class Run:
         remaining(self.deadline)
         self.session_id = result.session_id or self.session_id
         if result.error is not None:
-            raise rejected(result.error)
+            raise rejected(result.error, self.draft)
         return result.output or {}
 
     def author(self, failure: str, correction: str) -> tuple[ProfileDraft | None, str | None]:
@@ -433,12 +433,12 @@ def _attempts(run: Run, final: Path) -> CreatedProfile:
                 problem = run.evidence_problem(draft)
         if problem is not None:
             if corrections >= MAX_CORRECTIONS or run.attempts >= run.max_attempts:
-                raise rejected(problem)
+                raise rejected(problem, run.draft)
             corrections += 1
             correction, failure = problem, ""
             continue
         if draft is None or run.result is None:
-            raise rejected("the submission carried no draft")
+            raise rejected("the submission carried no draft", run.draft)
         correction, corrections = "", 0
         if not run.verify:
             for check in run.result.checks:
@@ -489,7 +489,7 @@ def _attempts(run: Run, final: Path) -> CreatedProfile:
             run.universes.relocate(run.up.id, path / COMPOSE_FILE)
         return _finish(run, path)
     if problem is not None or run.result is None:
-        raise rejected(problem or "no submission was ever validated")
+        raise rejected(problem or "no submission was ever validated", run.draft)
     run.result.notes.append(
         f"{run.max_attempts} submissions were considered and none passed; the last is at {run.draft}."
     )
@@ -522,7 +522,7 @@ def _result(run: Run, draft: ProfileDraft, report: ProfileReport) -> CreatedProf
 
 def _failed(run: Run, next: str, note: str | None) -> CreatedProfile:
     if run.result is None:
-        raise rejected("no submission was ever validated")
+        raise rejected("no submission was ever validated", run.draft)
     run.result.outcome = "failed"
     run.result.next = next
     if note is not None:
@@ -534,7 +534,7 @@ def _finish(run: Run, path: Path) -> CreatedProfile:
     """The report as the caller gets it: where the profile is, what is still up, and the one thing to do next."""
     result = run.result
     if result is None:
-        raise rejected("no submission was ever validated")
+        raise rejected("no submission was ever validated", run.draft)
     result.path = path
     result.attempts = run.attempts
     if run.incomplete_cleanup and run.up is None:
@@ -640,11 +640,12 @@ def _phase(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
-def rejected(problem: str) -> DigitalTwinUniverseError:
+def rejected(problem: str, draft: Path) -> DigitalTwinUniverseError:
     return DigitalTwinUniverseError(
         "profile-rejected",
-        f"The agent's submission was not usable: {problem}",
-        "Rerun `digital-twin-universe create-profile` with a more specific description, or write the profile by hand from the examples.",
+        f"The agent's submission was not usable: {problem}\nThe draft is kept at {draft}.",
+        "Rerun `digital-twin-universe create-profile` with a more specific description, or write the profile by hand from the examples. "
+        f"Inspect or remove the draft at {draft}.",
     )
 
 

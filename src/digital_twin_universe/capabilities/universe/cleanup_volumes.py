@@ -9,7 +9,7 @@ from python_on_whales import DockerClient
 from python_on_whales.exceptions import NoSuchVolume
 
 from digital_twin_universe.capabilities.universe import state
-from digital_twin_universe.capabilities.universe.compose import PROJECT_LABEL, record_host
+from digital_twin_universe.capabilities.universe.compose import PROJECT_LABEL
 from digital_twin_universe.schemas import DigitalTwinUniverseError
 
 RECEIPT_FILE = "cleanup-volumes.json"
@@ -68,15 +68,15 @@ def _anonymous(value: VolumeIdentity) -> bool:
     )
 
 
-def _read(record: state.UniverseRecord) -> Receipt:
-    path = record.state_path / RECEIPT_FILE
+def _read(id: str, docker_host: str | None) -> Receipt:
+    path = state.root() / id / RECEIPT_FILE
     if not path.exists():
-        return Receipt(universe_id=record.id, docker_host=record_host(record))
+        return Receipt(universe_id=id, docker_host=docker_host)
     try:
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("Receipt is too large")
         receipt = Receipt.model_validate_json(path.read_text())
-        if receipt.universe_id != record.id or receipt.docker_host != record_host(record):
+        if receipt.universe_id != id or receipt.docker_host != docker_host:
             raise ValueError("Receipt owner differs")
         for name, candidate in receipt.candidates.items():
             if name != candidate.identity.name or not _anonymous(candidate.identity) or not candidate.mounts:
@@ -94,18 +94,21 @@ def _read(record: state.UniverseRecord) -> Receipt:
             "state-unreadable",
             "The retained cleanup volume receipt cannot be verified.",
             "Preserve the universe and inspect its cleanup receipt before retrying.",
-            universe_id=record.id,
+            universe_id=id,
         ) from error
 
 
-def capture(client: DockerClient, record: state.UniverseRecord, external: set[str]) -> Receipt:
-    """Only image defaults with no supplied or inherited source establish anonymous ownership."""
-    receipt = _read(record)
-    containers = client.container.list(all=True, filters=[("label", f"{PROJECT_LABEL}={record.id}")])
+def capture(client: DockerClient, id: str, docker_host: str | None, external: set[str]) -> Receipt:
+    """Only image defaults with no supplied or inherited source establish anonymous ownership.
+
+    Ownership is proven from Docker alone, so this needs only the project and the endpoint its resources are on.
+    """
+    receipt = _read(id, docker_host)
+    containers = client.container.list(all=True, filters=[("label", f"{PROJECT_LABEL}={id}")])
     owned_ids = {container.id for container in containers}
     for observed in containers:
         container = client.container.inspect(observed.id)
-        if (container.config.labels or {}).get(PROJECT_LABEL) != record.id:
+        if (container.config.labels or {}).get(PROJECT_LABEL) != id:
             raise ValueError("Container ownership changed before cleanup")
         host = container.host_config
         if host.volumes_from:
@@ -120,7 +123,7 @@ def capture(client: DockerClient, record: state.UniverseRecord, external: set[st
             ):
                 continue
             value = identity(client, mount.name)
-            if value.project == record.id:
+            if value.project == id:
                 continue  # The ordinary labeled-volume inventory owns this one.
             if image is None:
                 image = client.image.inspect(container.image)
@@ -140,7 +143,7 @@ def capture(client: DockerClient, record: state.UniverseRecord, external: set[st
             elif proof not in candidate.mounts:
                 candidate.mounts.append(proof)
     # Losing this write must prevent container removal: after down, mount provenance is no longer observable.
-    state.atomic_text(record.state_path / RECEIPT_FILE, receipt.model_dump_json(indent=2))
+    state.atomic_text(state.root() / id / RECEIPT_FILE, receipt.model_dump_json(indent=2))
     return receipt
 
 

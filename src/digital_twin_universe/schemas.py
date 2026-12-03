@@ -2,17 +2,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh", "max"]
 AgentProvider = Literal["copilot", "amplifier-agent", "codex", "claude"]
 # Also the order an agent provider is picked in when none is named.
 AGENT_PROVIDERS: tuple[AgentProvider, ...] = ("copilot", "amplifier-agent", "codex", "claude")
 
-DEFAULT_INTELLIGENCE_MODEL = "gpt-6.1-sol"
+DEFAULT_INTELLIGENCE_MODEL = "gpt-6.2-sol"
 DEFAULT_INTELLIGENCE_MODELS: dict[AgentProvider, str] = {
     "copilot": DEFAULT_INTELLIGENCE_MODEL,
-    "amplifier-agent": "openai/gpt-6.1-sol",
+    "amplifier-agent": "openai/gpt-6.2-sol",
     "codex": DEFAULT_INTELLIGENCE_MODEL,
     "claude": "claude-opus-5-5",
 }
@@ -266,6 +266,23 @@ class Universe(BaseModel):
     expected_services: list[str] = Field(default_factory=list)
 
 
+class UnreadableUniverse(BaseModel):
+    """A universe whose record cannot be read: it cannot be measured, and `destroy` is the one call that removes it."""
+
+    id: str = Field(description="Its state directory's name, which is also its Docker Compose project name")
+    state_path: Path
+    code: str = Field(description="`state-unreadable` or `state-identity-mismatch`, as `status` raises it")
+    reason: str
+    remedy: str
+
+
+class UniverseList(BaseModel):
+    """Every universe a list found, and the universes whose record it found but could not read."""
+
+    universes: list[Universe] = Field(description="Oldest first, each measured now")
+    unreadable: list[UnreadableUniverse]
+
+
 class Stopped(BaseModel):
     """Observed cessation of container work, preserving containers, volumes, and the management record."""
 
@@ -275,8 +292,10 @@ class Stopped(BaseModel):
     errors: list[str] = Field(default_factory=list)
     state_retained: bool = True
 
+    @computed_field
     @property
     def complete(self) -> bool:
+        """Stop is complete only with no container observed running, no errors, and the state retained."""
         return self.outcome == "stopped" and self.running == [] and not self.errors and self.state_retained
 
 
@@ -335,6 +354,7 @@ class Destroyed(BaseModel):
     errors: dict[str, str] = Field(default_factory=dict, description="Inspection or state-removal errors by kind")
     state_removed: bool = False
 
+    @computed_field
     @property
     def complete(self) -> bool:
         """Cleanup is complete only with all three observed inventories empty and the state gone."""

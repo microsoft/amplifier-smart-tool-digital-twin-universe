@@ -26,13 +26,14 @@ MAX_METADATA_BYTES = 32 * 1024 * 1024
 GIT_TIMEOUT_SECONDS = 120
 
 
-def _error(code: str, message: str) -> DigitalTwinUniverseError:
-    return DigitalTwinUniverseError(
-        code,
-        message,
-        "Use a stable, smaller checkout with the intended files committed or present; retry the launch explicitly. "
-        "No source files or Git metadata were changed.",
-    )
+RETRY_REMEDY = (
+    "Use a stable, smaller checkout with the intended files committed or present; retry the launch explicitly."
+)
+UNCHANGED = "No source files or Git metadata were changed."
+
+
+def _error(code: str, message: str, remedy: str = RETRY_REMEDY) -> DigitalTwinUniverseError:
+    return DigitalTwinUniverseError(code, message, f"{remedy} {UNCHANGED}")
 
 
 @dataclass
@@ -116,7 +117,11 @@ class Git:
                             process.kill()
                             process.wait()
             except FileNotFoundError as error:
-                raise _error("git-missing", "Publishing repositories needs Git on PATH.") from error
+                raise _error(
+                    "git-missing",
+                    "Publishing repositories needs Git on PATH.",
+                    "Install Git, make sure `git` is on PATH, then run the same command again.",
+                ) from error
             if os.fstat(output.fileno()).st_size > limit or os.fstat(errors.fileno()).st_size > MAX_METADATA_BYTES:
                 raise _error("repository-snapshot-limit", "Repository export exceeded its size limit.")
 

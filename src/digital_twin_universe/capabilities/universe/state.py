@@ -21,6 +21,7 @@ from digital_twin_universe.schemas import (
     DigitalTwinUniverseError,
     LaunchTerminalWitness,
     LifecyclePhase,
+    UnreadableUniverse,
     UrlSpec,
 )
 
@@ -149,34 +150,79 @@ def read(id: str) -> UniverseRecord:
             "universe-not-found", f"No universe with id {id!r}: {path} does not exist.", _not_found_remedy(id)
         )
     try:
-        record = UniverseRecord.model_validate_json(path.read_text(encoding="utf-8"))
-    except (ValidationError, OSError) as error:
+        # Bytes, so a record that is not UTF-8 is a validation error rather than an escaping UnicodeDecodeError.
+        record = UniverseRecord.model_validate_json(path.read_bytes())
+    except ValidationError as error:
         raise DigitalTwinUniverseError(
             "state-unreadable",
-            f"The record for {id} cannot be read.",
-            "Preserve the state directory and inspect the named Docker project before cleanup.",
+            f"The record for {id}, {path}, is not a universe record: {error.errors()[0]['msg']}.",
+            _inspect_remedy(id, path),
+            universe_id=id,
+        ) from error
+    except OSError as error:
+        raise DigitalTwinUniverseError(
+            "state-unreadable",
+            f"The record for {id}, {path}, cannot be read: {error.strerror or error}.",
+            _inspect_remedy(id, path),
             universe_id=id,
         ) from error
     if record.id != id:
         raise DigitalTwinUniverseError(
             "state-identity-mismatch",
-            f"The record does not belong to {id}.",
-            "Preserve both records and inspect their ownership before cleanup.",
+            f"The record at {path} names {record.id!r}, not {id}.",
+            _inspect_remedy(id, path),
             universe_id=id,
         )
     record._root = root()
     return record
 
 
+def _inspect_remedy(id: str, path: Path) -> str:
+    return (
+        f"`digital-twin-universe destroy --id {id}` removes its Docker resources and {path.parent}; when the record "
+        "cannot give its Docker endpoint, add `--docker-host URI` with the endpoint it was launched against. To "
+        f"inspect it first: `docker ps -a --filter label=com.docker.compose.project={id}`."
+    )
+
+
+def salvaged_host(id: str) -> str | None:
+    """The Docker endpoint an unreadable record still names, when it is a JSON object that names this universe.
+
+    A record that only fails validation keeps its endpoint; any other damage leaves nothing to trust.
+    """
+    try:
+        data = json.loads((root() / checked_id(id) / RECORD_FILE).read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("id") != id:
+        return None
+    host = data.get("docker_host")
+    return host if isinstance(host, str) and host else None
+
+
 def read_all() -> list[UniverseRecord]:
+    """Every record that can be read, oldest first."""
+    return read_recorded()[0]
+
+
+def read_recorded() -> tuple[list[UniverseRecord], list[UnreadableUniverse]]:
+    """Every record that can be read, oldest first, and each universe whose record cannot be read."""
     records: list[UniverseRecord] = []
+    unreadable: list[UnreadableUniverse] = []
     for id in recorded_ids():
         try:
             records.append(read(id))
-        except DigitalTwinUniverseError:
-            # A damaged receipt must remain discoverable through recorded_ids without hiding healthy environments.
-            continue
-    return sorted(records, key=lambda record: record.created_at)
+        except DigitalTwinUniverseError as error:
+            # Only a damaged record names a universe. Any other code is a directory no launch made, or one
+            # destroyed since it was found.
+            if error.code not in ("state-unreadable", "state-identity-mismatch"):
+                continue
+            unreadable.append(
+                UnreadableUniverse(
+                    id=id, state_path=root() / id, code=error.code, reason=error.message, remedy=error.remedy
+                )
+            )
+    return sorted(records, key=lambda record: record.created_at), unreadable
 
 
 def recorded_ids() -> list[str]:
@@ -219,35 +265,51 @@ def path_lock(path: Path, identity: str) -> Generator[None]:
         ) from error
 
 
-def cleanup_receipt(id: str) -> tuple[UniverseRecord, Destroyed] | None:
+def cleanup_receipt(id: str) -> tuple[str | None, Destroyed] | None:
+    """The Docker endpoint and result a completed destroy of `id` retained, or None when no destroy completed.
+
+    The endpoint is None for a legacy record, which never had one, so a repeat needs the explicit endpoint again.
+    """
     path = root() / ".destroyed" / f"{checked_id(id)}.json"
     if not path.is_file():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        record = UniverseRecord.model_validate(data["record"])
         result = Destroyed.model_validate(data["result"])
-    except (ValueError, KeyError, OSError) as error:
+        if data["record"] is None:
+            # A universe destroyed from an unreadable record leaves only the endpoint it was destroyed on.
+            record_id, docker_host = id, data["docker_host"]
+            if docker_host is not None and not isinstance(docker_host, str):
+                raise ValueError("Cleanup receipt endpoint is not a string")
+        else:
+            record = UniverseRecord.model_validate(data["record"])
+            record_id, docker_host = record.id, record.docker_host
+    except (ValueError, KeyError, TypeError, OSError) as error:
         raise DigitalTwinUniverseError(
             "state-unreadable",
             f"Cleanup receipt for {id} cannot be read.",
             "Inspect the retained receipt before repeating cleanup.",
             universe_id=id,
         ) from error
-    if record.id != id or result.id != id:
+    if record_id != id or result.id != id:
         raise DigitalTwinUniverseError(
             "state-identity-mismatch",
             f"Cleanup receipt does not belong to {id}.",
             "Preserve the receipt for inspection.",
             universe_id=id,
         )
-    record._root = root()
-    return record, result
+    return docker_host, result
 
 
 def remember_cleanup(record: UniverseRecord, result: Destroyed) -> None:
     data = {"record": record.model_dump(mode="json"), "result": result.model_dump(mode="json")}
     atomic_text(root() / ".destroyed" / f"{record.id}.json", json.dumps(data))
+
+
+def remember_unreadable_cleanup(id: str, docker_host: str | None, result: Destroyed) -> None:
+    """Retain the result of destroying a universe whose record cannot be read, with the endpoint it was on."""
+    data = {"record": None, "docker_host": docker_host, "result": result.model_dump(mode="json")}
+    atomic_text(root() / ".destroyed" / f"{checked_id(id)}.json", json.dumps(data))
 
 
 def remove(id: str) -> None:

@@ -156,16 +156,16 @@ wheels = [
 
 [[package]]
 name = "amplifier-agent"
-version = "0.30.2"
-source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fpython#74e39115d9821924ab7b01c65c1f448521b6e24e" }
+version = "0.31.0"
+source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fpython#60804058f0fd82eb70965dd38ad001a95c9397fe" }
 dependencies = [
     { name = "amplifier-agent-engine" },
 ]
 
 [[package]]
 name = "amplifier-agent-engine"
-version = "0.30.2"
-source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fengine#74e39115d9821924ab7b01c65c1f448521b6e24e" }
+version = "0.31.0"
+source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fengine#60804058f0fd82eb70965dd38ad001a95c9397fe" }
 dependencies = [
     { name = "amplifier-core" },
     { name = "amplifier-foundation" },
@@ -903,7 +903,7 @@ wheels = [
 
 [[package]]
 name = "digital-twin-universe"
-version = "0.6.13"
+version = "0.7.0"
 source = { editable = "." }
 default-groups = "all"
 dependencies = [
@@ -924,7 +924,7 @@ dependencies = [
 all = [
     { name = "amplifier-agent" },
     { name = "claude-agent-sdk" },
-    { name = "github-copilot-sdk" },
+    { name = "microsoft-copilot-sdk" },
     { name = "openai-codex" },
 ]
 amplifier-agent = [
@@ -937,7 +937,7 @@ codex = [
     { name = "openai-codex" },
 ]
 copilot = [
-    { name = "github-copilot-sdk" },
+    { name = "microsoft-copilot-sdk" },
 ]
 
 [package.dev-dependencies]
@@ -959,9 +959,9 @@ requires-dist = [
     { name = "digital-twin-universe", extras = ["copilot", "amplifier-agent", "codex", "claude"], marker = "extra == 'all'" },
     { name = "fastapi", specifier = ">=0.141.1,<1.0.0" },
     { name = "filelock", specifier = ">=4.2.4,<5.0.0" },
-    { name = "github-copilot-sdk", marker = "extra == 'copilot'", specifier = ">=1.0.27,<2.0.0" },
     { name = "jsonschema", specifier = ">=4.26.0,<5.0.0" },
     { name = "mcp", specifier = ">=2.3,<3.0" },
+    { name = "microsoft-copilot-sdk", marker = "extra == 'copilot'", specifier = ">=2.0.3,<3.0.0" },
     { name = "openai-codex", marker = "extra == 'codex'", specifier = ">=0.159.2,<1.0.0" },
     { name = "pydantic", specifier = ">=2.14,<3.0" },
     { name = "python-liquid", specifier = ">=2.3.6,<3.0.0" },
@@ -1117,19 +1117,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/89/76/c615883b7b521ead2944bb3480398cbb07e12b7b4e4d073d3752eb721558/frozenlist-1.8.0-cp314-cp314t-win_amd64.whl", hash = "sha256:06be8f67f39c8b1dc671f5d83aaefd3358ae5cdcf8314552c57e7ed3e6475bdd", size = 49451, upload-time = "2025-10-06T05:37:53.425Z" },
     { url = "https://files.pythonhosted.org/packages/e0/a3/5982da14e113d07b325230f95060e2169f5311b1017ea8af2a29b374c289/frozenlist-1.8.0-cp314-cp314t-win_arm64.whl", hash = "sha256:102e6314ca4da683dca92e3b1355490fed5f313b768500084fbe6371fddfdb79", size = 42507, upload-time = "2025-10-06T05:37:54.513Z" },
     { url = "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl", hash = "sha256:0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d", size = 13409, upload-time = "2025-10-06T05:38:16.721Z" },
-]
-
-[[package]]
-name = "github-copilot-sdk"
-version = "1.0.35"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "httpx" },
-    { name = "pydantic" },
-    { name = "python-dateutil" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d6/1a/9da1f7dcf98bdbe842ce947e91aa16b597081b000d4c97be47073ba5d2a8/github_copilot_sdk-1.0.35-py3-none-any.whl", hash = "sha256:a13f2f791e8531e298d7e2b3e04d0232a10b45c9cd4036bcd83c3d69fd94f29a", size = 1116512, upload-time = "2026-11-18T23:07:11.335Z" },
 ]
 
 [[package]]
@@ -1670,6 +1657,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "microsoft-copilot-sdk"
+version = "2.0.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fb/a3/a409c7b78f9b6946800eee4454b6817320c1b70fcf1eaacbe60284f50ac4/microsoft_copilot_sdk-2.0.3-py3-none-any.whl", hash = "sha256:e2ccadb9da5fbc8982d6d882582455cd316108c8a576df1ab8780dee2d02c2fd", size = 1273482, upload-time = "2026-11-25T17:14:42.909Z" },
 ]
 
 [[package]]

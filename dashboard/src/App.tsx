@@ -6,7 +6,7 @@ import { UniverseTable } from "@/components/UniverseTable";
 import { describe, getUniverse, listUniverses, universesFrom } from "@/lib/api";
 import { onSeed } from "@/lib/host";
 import { sortUniverses, toggleSort, type Sort } from "@/lib/sort";
-import type { Universe } from "@/lib/types";
+import type { UnreadableUniverse, Universe } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const POLL_MS = 5000;
@@ -27,6 +27,7 @@ function matches(universe: Universe, search: string, filter: Filter): boolean {
 
 function App() {
   const [universes, setUniverses] = useState<Universe[] | null>(null);
+  const [unreadable, setUnreadable] = useState<UnreadableUniverse[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -44,7 +45,9 @@ function App() {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      setUniverses(await listUniverses());
+      const listed = await listUniverses();
+      setUniverses(listed.universes);
+      setUnreadable(listed.unreadable);
       setError(null);
     } catch (cause) {
       setError(describe(cause));
@@ -59,7 +62,9 @@ function App() {
       onSeed(({ result, selectedId }) => {
         if (result !== undefined) {
           try {
-            setUniverses(universesFrom(result));
+            const listed = universesFrom(result);
+            setUniverses(listed.universes);
+            setUnreadable(listed.unreadable);
             setUpdatedAt(Date.now());
           } catch (cause) {
             setError(describe(cause));
@@ -109,8 +114,14 @@ function App() {
     (universes ?? []).filter((universe) => matches(universe, search, filter)),
     sort,
   );
+  // A universe that cannot be read has no state, so only "all" shows it.
+  const visibleUnreadable = unreadable.filter(
+    (universe) =>
+      filter === "all" &&
+      universe.id.toLowerCase().includes(search.trim().toLowerCase()),
+  );
   const counts: Record<Filter, number> = {
-    all: universes?.length ?? 0,
+    all: (universes?.length ?? 0) + unreadable.length,
     running: 0,
     starting: 0,
     degraded: 0,
@@ -123,7 +134,7 @@ function App() {
   let emptyMessage = "Loading...";
   if (universes !== null) {
     emptyMessage =
-      universes.length === 0
+      universes.length === 0 && unreadable.length === 0
         ? "No universes yet. Launch one with `digital-twin-universe launch --profile hello`."
         : "No universes match.";
   }
@@ -167,6 +178,7 @@ function App() {
       >
         <UniverseTable
           universes={visible}
+          unreadable={visibleUnreadable}
           grouped={grouped}
           sort={sort}
           onSort={(key) => setSort(toggleSort(sort, key))}

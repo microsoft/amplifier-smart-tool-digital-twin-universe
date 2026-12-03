@@ -15,6 +15,7 @@ digital-twin-universe stop --id <universe-id> --timeout-seconds 10
 
 ## Result
 
-`Stopped` JSON reports `stopped`, `incomplete`, or `unknown`, with containers still running and any errors.
+`Stopped` JSON reports `outcome` (`stopped`, `incomplete`, or `unknown`), `running`, the containers still
+running, `errors`, `state_retained`, and `complete`, true only when cessation was observed with no errors.
 Exit 0 confirms no owned container is running; exit 1 means cessation was not confirmed.
 Stop does not resume or replay commands. Use `destroy` only when the retained environment and its data should be removed.

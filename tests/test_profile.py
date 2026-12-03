@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from python_on_whales import ClientNotFoundError
 from python_on_whales.exceptions import DockerException
 
 from digital_twin_universe.capabilities.universe import profile as profile_module
@@ -155,3 +156,23 @@ def test_load_reads_the_profile_back_through_compose(tmp_path: Path, monkeypatch
     assert profile.path == compose.resolve()
     assert profile.name == "demo"
     assert profile.twin_machine == "app"
+
+
+def test_a_missing_docker_executable_is_docker_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(ONE_SERVICE)
+
+    class MissingDockerCompose:
+        def config(self, return_json: bool) -> dict:
+            raise ClientNotFoundError
+
+    class FakeClient:
+        compose = MissingDockerCompose()
+
+    monkeypatch.setattr(profile_module, "compose_client", lambda compose_files, profiles: FakeClient())
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        load(compose)
+
+    assert raised.value.code == "docker-unavailable"
+    assert "digital-twin-universe check" in raised.value.remedy

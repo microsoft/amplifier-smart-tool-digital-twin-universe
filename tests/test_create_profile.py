@@ -284,7 +284,7 @@ def test_verified_profile_is_launched_checked_destroyed_cleaned_and_promoted(
     assert harness.universes.launches == [harness.draft / "compose.yaml"]
     assert harness.universes.executions == [("dtu-probe-t001", "echo dtu-ok")]
     assert harness.universes.destroyed == ["dtu-probe-t001"]
-    assert lib.list_universes() == []
+    assert lib.list_universes().universes == []
     assert all(request.resume in (None, "session-1") for request in agent.requests)
     assert agent.requests[1].resume == "session-1"
     assert "(none)" in agent.requests[1].prompt
@@ -317,6 +317,8 @@ def test_an_escape_from_the_draft_is_corrected_once_then_rejected(harness: Harne
     assert len(agent.requests) == 2
     assert "Your submission was not accepted: draft-escaped" in agent.requests[1].prompt
     assert harness.draft.is_dir()
+    assert str(harness.draft) in caught.value.message
+    assert str(harness.draft) in caught.value.remedy
     assert not harness.final.exists()
 
 
@@ -663,6 +665,8 @@ def test_a_model_error_is_rejected_not_worked_around(harness: Harness) -> None:
         harness.create(Failing([]), verify=False)
     assert caught.value.code == "profile-rejected"
     assert "Copilot model unavailable" in caught.value.message
+    assert harness.draft.is_dir()
+    assert str(harness.draft) in caught.value.message
 
 
 def test_prompt_agrees_with_the_schema_the_validator_and_the_examples() -> None:

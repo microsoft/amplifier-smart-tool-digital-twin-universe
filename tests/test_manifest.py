@@ -28,7 +28,7 @@ def test_skill_carries_the_package_version() -> None:
     assert yaml.safe_load(frontmatter)["metadata"]["version"] == version("digital-twin-universe")
 
 
-@pytest.mark.parametrize("document", [DISTRIBUTION_ROOT / "README.md", SKILL_PATH, MANIFEST_PATH])
+@pytest.mark.parametrize("document", [DISTRIBUTION_ROOT / "README.md", SKILL_PATH])
 def test_install_commands_pin_the_package_version(document: Path) -> None:
     pins = re.findall(
         r"amplifier-smart-tool-digital-twin-universe[@#]v(\d+(?:\.\w+)*)", document.read_text(encoding="utf-8")

@@ -13,7 +13,7 @@ import {
 import { groupByName, type Sort, type SortKey } from "@/lib/sort";
 import { capitalize, toneForState } from "@/lib/status";
 import { relativeTime } from "@/lib/time";
-import type { Universe } from "@/lib/types";
+import type { UnreadableUniverse, Universe } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const COLUMNS: [SortKey, string][] = [
@@ -114,8 +114,24 @@ function UniverseRow({
   );
 }
 
+function UnreadableRow({ universe }: { universe: UnreadableUniverse }) {
+  return (
+    <TableRow className="hover:bg-transparent [&>td]:py-3">
+      <TableCell />
+      <TableCell className="align-top font-medium">{universe.id}</TableCell>
+      <TableCell colSpan={3} className="whitespace-normal">
+        <StatusDot tone="red" label="Unreadable" />
+        <p className="mt-1 break-words text-muted-foreground">
+          {universe.reason} {universe.remedy}
+        </p>
+      </TableCell>
+    </TableRow>
+  );
+}
+
 export function UniverseTable({
   universes,
+  unreadable,
   grouped,
   sort,
   onSort,
@@ -125,6 +141,7 @@ export function UniverseTable({
   emptyMessage,
 }: {
   universes: Universe[];
+  unreadable: UnreadableUniverse[];
   grouped: boolean;
   sort: Sort;
   onSort: (key: SortKey) => void;
@@ -172,7 +189,7 @@ export function UniverseTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {universes.length === 0 && (
+        {universes.length === 0 && unreadable.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell
               colSpan={5}
@@ -209,6 +226,9 @@ export function UniverseTable({
               ...(open ? rows(members, true) : []),
             ];
           })}
+        {unreadable.map((universe) => (
+          <UnreadableRow key={universe.id} universe={universe} />
+        ))}
       </TableBody>
     </Table>
   );

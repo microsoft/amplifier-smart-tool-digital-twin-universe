@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("copilot")
 
-from copilot import Tool, ToolInvocation
+from copilot import PermissionHandler, Tool, ToolInvocation
 
 from digital_twin_universe.intelligence import copilot as adapter
 from digital_twin_universe.intelligence.copilot import CopilotIntelligence
@@ -32,7 +32,7 @@ class FakeSession:
     def __init__(self, world: "FakeWorld", options: dict[str, Any]) -> None:
         self.session_id = SESSION
         self._world = world
-        self._tools = {tool.name: tool for tool in options.get("tools", [])}
+        self._tools = {tool.name: tool for tool in options["tools"].get("definitions", [])}
 
     async def send_and_wait(self, prompt: str, timeout: float) -> Any:
         self._world.prompts.append(prompt)
@@ -50,9 +50,12 @@ class FakeWorld:
         self.scripts = list(scripts)
         self.options: list[dict[str, Any]] = []
         self.prompts: list[str] = []
+        self.working_directories: list[str | None] = []
 
-    def client(self, working_directory: str | None, github_token: str) -> Any:
+    def client(self, mode: str, runtime: Any, github: dict[str, Any]) -> Any:
         world = self
+        assert (mode, github, runtime.path, runtime.env) == ("coding-agent", {"token": "token"}, None, None)
+        self.working_directories.append(runtime.working_directory)
 
         class Client:
             async def start(self) -> None:
@@ -111,12 +114,15 @@ def test_a_workspace_run_gets_the_workspace_tools_and_the_reasoning_effort(
 
     assert result.text == "wrote"
     assert result.session_id == SESSION
-    assert [options["available_tools"] for options in fake.options] == [
-        ["view", "grep", "bash"],
-        ["view", "grep", "bash", "edit", "write"],
+    assert [options["tools"] for options in fake.options] == [
+        {"available_tools": ["view", "grep", "bash"]},
+        {"available_tools": ["view", "grep", "bash", "edit", "write"]},
     ]
-    assert fake.options[0]["reasoning_effort"] == "max"
+    assert fake.options[0]["inference"] == {"reasoning_effort": "max"}
     assert fake.options[0]["working_directory"] == str(tmp_path)
+    assert fake.options[0]["permissions"] == {"on_request": PermissionHandler.approve_all}
+    assert fake.options[0]["instructions"] == {"skip_custom_instructions": True}
+    assert fake.working_directories == [str(tmp_path), str(tmp_path)]
 
 
 def test_a_turn_without_a_valid_submission_is_prompted_again_until_the_cap(world: Callable[..., FakeWorld]) -> None:
@@ -127,7 +133,10 @@ def test_a_turn_without_a_valid_submission_is_prompted_again_until_the_cap(world
     never_called = f"the {SUBMIT_TOOL} tool was never called"
     assert result.output is None
     assert never_called in (result.error or "")
-    assert fake.options[0]["available_tools"] == [SUBMIT_TOOL]
+    assert fake.options[0]["tools"]["available_tools"] == [SUBMIT_TOOL]
+    [tool] = fake.options[0]["tools"]["definitions"]
+    assert (tool.name, tool.parameters, tool.is_terminal, tool.skip_permission) == (SUBMIT_TOOL, SCHEMA, True, True)
+    assert fake.working_directories == [None]
     invalid = submission_problem({"answer": 42}, SCHEMA)
     assert invalid is not None
     assert fake.prompts[1:] == [resubmit_prompt(invalid)] + [resubmit_prompt(never_called)] * (

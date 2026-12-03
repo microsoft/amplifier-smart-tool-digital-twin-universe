@@ -107,7 +107,7 @@ def install(
 Host facts are gathered deterministically, the official Docker pages for this platform and distribution are fetched as Markdown at run time, and the agent, given no tools, turns both into one `InstallPlan`: ordered steps, each with its commands, the page it came from, and whether it can run unattended.
 The tool checks the plan before showing it: every step cites a supplied page, `--accept-license` appears only with `accept_license`, and no unattended step uses `sudo` without `-n`, a convenience script, or anything that needs a new login or a restart.
 
-Without `apply`, the plan is the result and is saved at `~/.digital-twin-universe/install/plan.json` with a hash of the facts and the agent provider it was made through. `apply=True` reuses it while the facts still match, so what runs is what was shown and the two calls cost one model call. It then runs the unattended steps in order with stdin closed, stops at the first manual step, and on a failing step resumes the same agent session once for replacement steps. A plan made through another agent provider is still reused, but its session is not, so a failing step ends the run without a repair round.
+Without `apply`, the plan is the result and is saved at `~/.digital-twin-universe/install/plan.json` with a hash of the facts and the agent provider it was made through. `apply=True` reuses it while the facts still match, so what runs is what was shown and the two calls cost one model call. It then runs the unattended steps in order with stdin closed, stops at the first manual step, and on a failing step resumes the same agent session once for replacement steps. A plan made through another agent provider is refused with `install-provider-changed` before the preflight and any step, since only that provider can resume its session; the remedy names the commands to apply it with that provider or to plan again with this one.
 When `check()` passes afterwards, it launches the shipped `hello` example, runs a command in it, and destroys it, and only then reports `installed`.
 
 ```
@@ -120,7 +120,7 @@ failed           apply; a step failed after the repair round, or the universe di
 
 Every step in `InstallReport.steps` keeps its status and, when it failed, the last lines of its output in `reason`. `next` is exactly one instruction for the person. `notes` carries what the plan wants said: license terms, deviations from the docs such as `-y`, the docker group's privileges.
 
-Raises `docs-unreachable` (with the pages to read by hand), `plan-rejected`, `install-timeout` (with the report so far), `no-agent-provider` and `agent-provider-not-installed` (with the command that installs one), and the intelligence preflight codes: `gh-missing` and `gh-not-signed-in` for `copilot`, `model-invalid` and `amplifier-agent-unavailable` for `amplifier-agent`, `codex-unavailable` and `codex-not-signed-in` for `codex`, `claude-unavailable` and `claude-not-signed-in` for `claude`.
+Raises `docs-unreachable` (with the pages to read by hand), `plan-rejected`, `install-provider-changed`, `install-timeout` (with the report so far), `no-agent-provider` and `agent-provider-not-installed` (with the command that installs one), and the intelligence preflight codes: `gh-missing` and `gh-not-signed-in` for `copilot`, `model-invalid` and `amplifier-agent-unavailable` for `amplifier-agent`, `codex-unavailable` and `codex-not-signed-in` for `codex`, `claude-unavailable` and `claude-not-signed-in` for `claude`.
 
 ## Create profile
 
@@ -253,7 +253,7 @@ completed destroy can return its retained cleanup receipt. Do not delete state t
 it contains the endpoint and ownership needed for recovery. Manually orphaned stacks need operator inspection
 of the exact endpoint and resource labels before removal.
 
-`launch`, `status`, and entries from `list_universes` return a `Universe`: the record above, plus `state`, its `services` as Compose reports them (state, health, image), and `urls`, the twin's published ports as the host reaches them: `http://localhost:<host port>/` for each, or the host, path, and label `x-dtu.urls` gives that container port. The entries are kept in the record, so `status` and `list` report them without rereading the profile. A `host` other than `localhost` is reported as written; whether it resolves is the client's business, and the profile reference says which clients honor `*.localhost`.
+`launch`, `status`, and the entries of `list_universes().universes` are a `Universe`: the record above, plus `state`, its `services` as Compose reports them (state, health, image), and `urls`, the twin's published ports as the host reaches them: `http://localhost:<host port>/` for each, or the host, path, and label `x-dtu.urls` gives that container port. The entries are kept in the record, so `status` and `list` report them without rereading the profile. A `host` other than `localhost` is reported as written; whether it resolves is the client's business, and the profile reference says which clients honor `*.localhost`.
 
 `state` is `running` when every expected service is up and healthy, `starting` while any is still becoming healthy,
 `degraded` when some are missing, exited, or unhealthy while others run, and `stopped` when none is running.
@@ -354,10 +354,12 @@ internal rollback settled. Do not authorize retry or resource removal from this 
 Every universe recorded under the selected state root, running or not, oldest first.
 
 ```python
-def list_universes(config: BackendConfig | None = None) -> list[Universe]
+def list_universes(config: BackendConfig | None = None) -> UniverseList
 ```
 
-Every record in the state directory, each measured against Docker in one pass. A universe whose containers are gone appears as `stopped` with no services. An empty machine returns an empty list without touching Docker.
+`UniverseList.universes` holds every readable record in the state directory, each measured against Docker in one pass. A universe whose containers are gone appears as `stopped` with no services. An empty machine returns empty lists without touching Docker.
+
+A record that cannot be read does not fail the call. `UniverseList.unreadable` names each one as an `UnreadableUniverse`: its `id`, which is also its Docker Compose project name, its `state_path`, and the `code`, `reason`, and `remedy` that `status` raises for it (`state-unreadable` or `state-identity-mismatch`). Its Docker resources carry the label `com.docker.compose.project=<id>`, and the remedy names `destroy`, which removes them and the state.
 
 Raises `docker-unavailable`.
 
@@ -465,8 +467,8 @@ def stop(id: str, config: BackendConfig | None = None, timeout_seconds: int = 10
 
 Stops exact-project-labelled containers, including orphans, then checks whether any are running or restarting.
 The grace period is 1 to 300 seconds. Containers, volumes, networks, and state remain. `outcome` is `stopped`,
-`incomplete`, or `unknown`; `running=None` means inspection failed. `complete` requires observed cessation and
-no errors. Stop does not resume the environment or replay commands. Raises `timeout-invalid` and shared
+`incomplete`, or `unknown`; `running=None` means inspection failed. `complete`, part of the result's JSON,
+requires observed cessation and no errors. Stop does not resume the environment or replay commands. Raises `timeout-invalid` and shared
 ownership/state errors; Docker stop or inspection failures are reported in `Stopped.errors`.
 
 ## Export files
@@ -511,13 +513,19 @@ Built images stay. `Destroyed.removed` names pre-down resources confirmed absent
 State is removed only after all three inventories succeed and are empty. Residue or failed inspection retains
 the record. Failed state deletion reports `residue` and attempts to restore the record; if restoration fails,
 the error names manual state cleanup rather than a retry command. `state_removed` reports whether the directory is gone.
-`Destroyed.complete` is true only when all inventories are empty, state is gone, and there are no errors.
+`Destroyed.complete` is true only when all inventories are empty, state is gone, and there are no errors; it is part of the result's JSON.
 `Destroyed.require_removed()` raises `cleanup-incomplete` otherwise, including for defaulted legacy results without observations.
 The CLI prints the result JSON and exits 1 for incomplete cleanup, 0 for complete cleanup.
 
 Export required data first. Containers get one second after SIGTERM before forced cessation. Use `stop` when
 the environment and its data should survive. A successful cleanup receipt is retained outside the removed
 state directory; repeating destroy returns that observation without deleting new resources.
+
+A universe whose record is `state-unreadable` or `state-identity-mismatch` is destroyed the same way, by
+the label of its state directory's name. Its record is never rewritten, not even when the state directory
+cannot be removed. The endpoint is the record's
+`docker_host` while the record is still a JSON object naming this id; otherwise `docker_host` in `config` is
+required, else `docker-endpoint-required`. A differing explicit endpoint raises `docker-endpoint-mismatch`.
 
 Locks and label/identity checks coordinate cooperating callers. Docker volumes have no immutable id or atomic
 compare-and-delete operation, so this is not protection against a privileged daemon operator replacing a
@@ -545,10 +553,10 @@ Raises `port-in-use`, and `dashboard-not-compiled` when the view is missing from
 
 ## MCP server
 
-The universe tools and the dashboard view as an [MCP](https://modelcontextprotocol.io) server, a thin surface over the library like the CLI, in `digital_twin_universe.adapters.mcp`.
+The universe tools and the dashboard view as an [MCP](https://modelcontextprotocol.io) server, a thin surface over the library like the CLI. Deterministic.
 
 ```python
-def create_server(view: Path = VIEW_PATH) -> MCPServer
+def mcp_server() -> MCPServer
 ```
 
 ```
@@ -556,6 +564,15 @@ open_dashboard(id?)     list_universes(), rendered as the dashboard view in host
 list_universes()        list_universes()
 universe_status(id)     status(id)
 destroy_universe(id)    destroy(id)
+```
+
+Each tool calls the library function beside it and returns its result. Serve the server over any MCP transport:
+
+```python
+from digital_twin_universe.lib import mcp_server
+
+server = mcp_server()
+server.run("stdio")  # or mount server.streamable_http_app() in an ASGI app
 ```
 
 The view is `ui://digital-twin-universe/dashboard`, a single HTML file shipped at `adapters/static/mcp_app.html` and read once when the server is created. A `DigitalTwinUniverseError` in a tool is a tool error carrying its message and remedy. `digital-twin-universe mcp` runs it over stdio; the dashboard serves it over streamable HTTP.

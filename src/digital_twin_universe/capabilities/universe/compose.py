@@ -43,23 +43,28 @@ def compose_client(
 
 
 def record_host(record: UniverseRecord) -> str | None:
+    return endpoint_host(record.id, record.docker_host)
+
+
+def endpoint_host(id: str, recorded: str | None) -> str | None:
+    """The Docker endpoint of universe `id`: the one recorded for it, else the one this call names explicitly."""
     requested = CURRENT.get().docker_host
-    if not record.docker_host and not requested:
+    if not recorded and not requested:
         raise DigitalTwinUniverseError(
             "docker-endpoint-required",
-            f"Legacy universe {record.id} has no recorded Docker endpoint.",
+            f"Legacy universe {id} has no recorded Docker endpoint.",
             "Identify its original endpoint, then pass BackendConfig(docker_host=...) in the library or "
             "--docker-host URI on the command. The endpoint is used only for this call; no origin is guessed or saved.",
-            universe_id=record.id,
+            universe_id=id,
         )
-    if requested and record.docker_host and requested != record.docker_host:
+    if requested and recorded and requested != recorded:
         raise DigitalTwinUniverseError(
             "docker-endpoint-mismatch",
-            f"Universe {record.id} belongs to a different Docker endpoint.",
+            f"Universe {id} belongs to a different Docker endpoint.",
             "Use the endpoint retained in its ownership record; do not retarget the environment.",
-            universe_id=record.id,
+            universe_id=id,
         )
-    return record.docker_host or requested
+    return recorded or requested
 
 
 def docker_unavailable() -> DigitalTwinUniverseError:

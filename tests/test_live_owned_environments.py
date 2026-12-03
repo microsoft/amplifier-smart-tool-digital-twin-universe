@@ -67,7 +67,7 @@ def test_parallel_owned_environments_retain_work_without_replaying(
         assert [(service.name, service.health) for service in first.services] == [("twin", "healthy")]
         assert (tmp_path / "backend" / first.id / "universe.json").is_file()
         assert lib.status(first.id, config=config) == first
-        assert sorted(listed.id for listed in lib.list_universes(config=config)) == sorted(ids[:2])
+        assert sorted(listed.id for listed in lib.list_universes(config=config).universes) == sorted(ids[:2])
         assert lib.launch(profile, operation_id="first", config=config).id == first.id
         assert len(lib.recorded_ids(config=config)) == 2
         lib.push_files(first.id, snapshot.path, "/artifacts/source.tar", config=config)
@@ -126,7 +126,7 @@ def test_parallel_owned_environments_retain_work_without_replaying(
         assert f"{peer.id}-twin-1" in destroyed.removed
         assert f"{peer.id}_isolated" in destroyed.removed
         assert not (tmp_path / "backend" / peer.id).exists()
-        assert lib.list_universes(config=config) == []
+        assert lib.list_universes(config=config).universes == []
         with pytest.raises(DigitalTwinUniverseError) as gone:
             lib.execute(peer.id, "true", config=config)
         assert gone.value.code == "universe-not-found"

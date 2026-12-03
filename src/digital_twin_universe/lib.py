@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+from mcp.server import MCPServer
+
+from digital_twin_universe.adapters import mcp as mcp_adapter
 from digital_twin_universe.capabilities.check import check as check_module
 from digital_twin_universe.capabilities.create_profile import create as create_module
 from digital_twin_universe.capabilities.dashboard import server as dashboard_module
@@ -39,6 +42,7 @@ from digital_twin_universe.schemas import (
     Stopped,
     Transfer,
     Universe,
+    UniverseList,
 )
 
 
@@ -193,8 +197,11 @@ def launch(
         return launch_module.launch(profile, timeout_seconds, operation_id)
 
 
-def list_universes(config: BackendConfig | None = None) -> list[Universe]:
-    """Every universe launched from this machine, oldest first, each measured against Docker now."""
+def list_universes(config: BackendConfig | None = None) -> UniverseList:
+    """Every universe launched from this machine, oldest first, each measured against Docker now.
+
+    A universe whose record cannot be read is named in `unreadable`, with why and what to do, rather than left out.
+    """
     with configured(config):
         return status_module.list_universes()
 
@@ -247,14 +254,25 @@ def serve_dashboard(port: int | None = None, host: str = "127.0.0.1") -> Dashboa
     """Serve the dashboard from background threads and return where it is; it lives until the process exits.
 
     The page is a minimal MCP Apps host, compiled and shipped with the package, that renders the MCP App view of
-    `digital_twin_universe.adapters.mcp`, whose tools wrap `list_universes`, `status`, and `destroy`. It serves that MCP server at
-    `/mcp` too, so the dashboard adds no capability of its own.
+    `mcp_server`, whose tools wrap `list_universes`, `status`, and `destroy`. It serves that MCP server at `/mcp` too,
+    so the dashboard adds no capability of its own.
 
     Args:
         port: The port to bind; a free one is chosen when omitted.
         host: The interface to bind. The default keeps the server off the local network.
     """
-    return dashboard_module.serve_dashboard(port, host)
+    return dashboard_module.serve_dashboard(mcp_server(), port, host)
+
+
+def mcp_server() -> MCPServer:
+    """The MCP server: tools that list, measure, and destroy universes, and the dashboard as an MCP App view.
+
+    Its tools `list_universes`, `universe_status`, and `destroy_universe` call `list_universes`, `status`, and
+    `destroy` here, and `open_dashboard` returns `list_universes` rendered as the view in hosts that support MCP Apps.
+    Serve it over any MCP transport: `run("stdio")`, or mount `streamable_http_app()` in an ASGI app, as
+    `serve_dashboard` does. Raises `dashboard-not-compiled` when the view is missing from the package.
+    """
+    return mcp_adapter.create_server(list_universes, status, destroy)
 
 
 def launch_id(operation_id: str, config: BackendConfig | None = None) -> str:

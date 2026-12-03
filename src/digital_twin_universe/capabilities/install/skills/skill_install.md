@@ -58,10 +58,11 @@ carries `--accept-license` without `--accept-license` passed.
 
 Each unattended step runs in a new `sh -ec` (PowerShell on Windows) with stdin closed, in a
 temporary directory removed when the run ends. When one fails, the model gets one repair round
-in the session the plan was made in, and its replacement steps run after the failed one. A plan
-saved through another agent provider has no session to resume and gets no repair. After the
-last unattended step the tool runs `check` every 2 seconds until Docker answers, a manual step
-remains, or the deadline passes.
+in the session the plan was made in, and its replacement steps run after the failed one. So
+`--yes` refuses a saved plan made through another agent provider with `install-provider-changed`
+before any step runs; its remedy gives the commands to apply it with that provider or to plan
+again with this one. After the last unattended step the tool runs `check` every 2 seconds until
+Docker answers, a manual step remains, or the deadline passes.
 
 ## Arguments
 

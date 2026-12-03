@@ -5,7 +5,7 @@ description: >-
 license: MIT
 metadata:
   author: DavidKoleczek
-  version: "0.6.13"
+  version: "0.7.0"
   repository: https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe
 ---
 
@@ -17,16 +17,14 @@ Stands up an isolated, realistic environment from a profile on Docker Compose so
 
 ```bash
 # as a CLI, choosing the agent provider(s) you want
-uv tool install "digital-twin-universe[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
+uv tool install "digital-twin-universe[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.7.0"
 
 # as a library, from another project
-uv add "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13"
+uv add "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.7.0"
 
 # once, without installing
-uvx --from "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13" digital-twin-universe --help
+uvx --from "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.7.0" digital-twin-universe --help
 ```
-
-Verify with `digital-twin-universe manifest`, which needs no credentials.
 
 ## Use it
 
@@ -47,5 +45,8 @@ git ls-remote --tags --refs --sort=-v:refname https://github.com/microsoft/ampli
 
 If it is newer than `digital-twin-universe --version`, run the install command again with that tag and the extras
 `uv tool list --show-extras` reports. For a library, run `uv add` again with the new tag.
+A release can break code that imports `digital_twin_universe.lib` or reads the CLI's output, such as a project or a script,
+so do not move such a pin blindly: the `Breaking:` entries in the
+[changelog](https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe/blob/main/CHANGELOG.md) say what changed.
 Update the skill with `npx skills add microsoft/amplifier-smart-tool-digital-twin-universe#<tag>`, adding `-g` for global installs.
 Do not try to get around restrictions or operate against the user's preferences to update tools (or skills).

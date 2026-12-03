@@ -30,6 +30,19 @@ export type Universe = {
   created_at: string;
 };
 
+export type UnreadableUniverse = {
+  id: string;
+  state_path: string;
+  code: string;
+  reason: string;
+  remedy: string;
+};
+
+export type UniverseList = {
+  universes: Universe[];
+  unreadable: UnreadableUniverse[];
+};
+
 export type Destroyed = {
   id: string;
   removed: string[];
@@ -37,4 +50,5 @@ export type Destroyed = {
   remaining: Record<string, string[] | null>;
   errors: Record<string, string>;
   state_removed: boolean;
+  complete: boolean;
 };

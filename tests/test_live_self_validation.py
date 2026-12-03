@@ -5,6 +5,7 @@ at `.agents/digital-twin-universe/self-validation/`, the `digital-twin-universe`
 nested daemon, and the host reaches what that inner universe serves.
 """
 
+import json
 from pathlib import Path
 import urllib.request
 
@@ -58,6 +59,7 @@ def test_the_installed_tool_launches_a_universe_inside_the_universe(
             "digital-twin-universe destroy --id $(digital-twin-universe list | grep '\"id\"' | cut -d'\"' -f4)",
         )
         assert destroyed.exit_code == 0, destroyed.stderr
-        assert lib.execute(universe.id, "digital-twin-universe list").stdout.strip() == "[]"
+        emptied = json.loads(lib.execute(universe.id, "digital-twin-universe list").stdout)
+        assert emptied == {"universes": [], "unreadable": []}
     finally:
         lib.destroy(universe.id)

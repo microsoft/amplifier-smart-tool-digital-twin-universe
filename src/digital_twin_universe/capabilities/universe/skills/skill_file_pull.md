@@ -37,8 +37,8 @@ The rules are `docker cp`'s:
 - The destination's parent directory must exist; nothing is created above it.
 - A relative `--source` is resolved against `/` in the twin, not its working directory. Pass an
   absolute path.
-- Do not end `--source` with `/.`. Docker copies the directory's contents, but the result's
-  `destination` and `files` then describe `<destination>/<name>` instead.
+- A `--source` that ends in `/.` is a directory's contents: they go straight into
+  `--destination`, with no directory of the source's name.
 
 The source is checked for as the twin's own user, so a path that user cannot reach, such as a
 file in a directory only root can enter, is reported as `source-not-found`. Pulled files belong
@@ -64,6 +64,7 @@ directory merges with what is there and overwrites files of the same name.
 
 - `source`: the twin path, as given.
 - `destination`: where the copy landed on the host, `<destination>/<source name>` when the
-  destination was an existing directory, else the destination as given.
+  destination was an existing directory and the source did not end in `/.`, else the destination
+  as given.
 - `files`: how many files are at `destination` afterwards, counted on the host; a file counts
   one, a directory counts the files anywhere under it, including any that were there before.

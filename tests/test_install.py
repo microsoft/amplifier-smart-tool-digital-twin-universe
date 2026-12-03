@@ -421,16 +421,41 @@ def test_saved_plan_records_the_agent_provider_and_its_default_model(harness: Ha
         assert json.load(file)["agent_provider"] == "amplifier-agent"
 
 
-def test_saved_plan_from_another_agent_provider_is_reused_without_its_session(harness: Harness) -> None:
-    planned = lib.install(agent_provider="copilot")
-    harness.runner.results = [ExecResult(exit_code=1, stdout="", stderr="cached command failed")]
+@pytest.mark.parametrize("accept_license", [False, True])
+def test_saved_plan_from_another_agent_provider_is_refused_before_any_step_or_preflight(
+    harness: Harness, accept_license: bool
+) -> None:
+    lib.install(accept_license=accept_license, agent_provider="copilot")
 
-    report = lib.install(apply=True, agent_provider="amplifier-agent")
+    with pytest.raises(DigitalTwinUniverseError) as failure:
+        lib.install(apply=True, accept_license=accept_license, agent_provider="amplifier-agent")
 
-    assert [value.commands for value in report.steps] == [value.commands for value in planned.steps]
-    assert report.outcome == "failed"
-    assert len(harness.agent.requests) == 1
-    assert "another agent provider" in report.notes[-1]
+    license_flag = " --accept-license" if accept_license else ""
+    assert failure.value.code == "install-provider-changed"
+    assert "`copilot`" in failure.value.message
+    assert "`amplifier-agent`" in failure.value.message
+    assert str(install_module.PLAN_PATH) in failure.value.message
+    assert f"`digital-twin-universe install --yes{license_flag} --agent-provider copilot`" in failure.value.remedy
+    assert f"`digital-twin-universe install{license_flag} --agent-provider amplifier-agent`" in failure.value.remedy
+    assert f"`digital-twin-universe install --yes{license_flag} --agent-provider amplifier-agent`" in (
+        failure.value.remedy
+    )
+    assert not harness.runner.calls
+    assert len(harness.agent.requests) == harness.agent.preflights == harness.fetches == 1
+
+
+def test_saved_plan_from_an_agent_provider_is_refused_for_an_injected_intelligence_without_one(
+    harness: Harness,
+) -> None:
+    lib.install(agent_provider="copilot")
+
+    with pytest.raises(DigitalTwinUniverseError) as failure:
+        lib.install(apply=True, intelligence=harness.agent)
+
+    assert failure.value.code == "install-provider-changed"
+    assert "an injected intelligence with no agent provider" in failure.value.message
+    assert "`lib.install(intelligence=<intelligence>)`" in failure.value.remedy
+    assert not harness.runner.calls
 
 
 def test_saved_plan_from_the_same_agent_provider_resumes_its_session(harness: Harness) -> None:
