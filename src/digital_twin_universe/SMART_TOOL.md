@@ -1,7 +1,7 @@
 ---
 smart_tool_format: 1
 name: digital-twin-universe
-version: 0.6.13
+version: 0.7.0
 description: >-
   Stands up an isolated, realistic environment from a profile on Docker Compose so software can be cloned, installed, run, and experienced like a real user would, without touching the host. Use when passing tests on your machine is not enough evidence and code must be exercised as though actually deployed
 use_cases:
@@ -170,10 +170,12 @@ remains. No step prompts on stdin. Partial installation is reported, not rolled 
 
 Universe operations need Docker. Repository publishing and `export-repository-snapshot` additionally need Git
 and safe no-follow reads (Linux/WSL/macOS); snapshot archive export itself needs no Docker.
-Model-backed capabilities run through an agent
-provider, picked with `--agent-provider`, or the first installed of `copilot`,
-`amplifier-agent`, `codex`, and `claude` when omitted. Each is an extra of the package of the same
-name, and `[all]` brings every one; signing in alone does not install it:
+Model-backed capabilities run through an agent provider. `--agent-provider` names it. When omitted,
+it is the first one installed, in the order `copilot`, `amplifier-agent`, `codex`, `claude`, whether or
+not that one is signed in, so an `[all]` install runs through `copilot` until another is named. Each
+provider has a default model, changed with `--model`; `install --help` and `create-profile --help` name
+them. Each provider is an extra of the package of the same name, and `[all]` brings every one; signing
+in alone does not install it:
 
 - `copilot`: GitHub Copilot, signed in as the GitHub CLI's user. `gh` must be installed and
   `gh auth login` completed with an account that has a Copilot subscription.

@@ -150,6 +150,33 @@ def validate_plan(plan: InstallPlan, host: facts.HostFacts, sources: list[str]) 
                 raise ValueError("An unattended command cannot be only a comment")
 
 
+def provider_changed(
+    saved: AgentProvider | None, current: AgentProvider | None, accept_license: bool
+) -> DigitalTwinUniverseError:
+    return DigitalTwinUniverseError(
+        "install-provider-changed",
+        f"The saved plan at {PLAN_PATH} was made through {_provider_name(saved)}, and this run goes through "
+        f"{_provider_name(current)}. Only the agent provider that made the plan can resume its session to repair a "
+        "failed step.",
+        f"Apply the saved plan with the agent provider that made it: {_install_command(saved, True, accept_license)}. "
+        f"Or make a plan with {_provider_name(current)}, which replaces the saved one: "
+        f"{_install_command(current, False, accept_license)}, then apply it: "
+        f"{_install_command(current, True, accept_license)}.",
+    )
+
+
+def _provider_name(agent_provider: AgentProvider | None) -> str:
+    return f"`{agent_provider}`" if agent_provider is not None else "an injected intelligence with no agent provider"
+
+
+def _install_command(agent_provider: AgentProvider | None, apply: bool, accept_license: bool) -> str:
+    if agent_provider is None:
+        arguments = [*(["apply=True"] if apply else []), *(["accept_license=True"] if accept_license else [])]
+        return f"`lib.install({', '.join([*arguments, 'intelligence=<intelligence>'])})`"
+    flags = f"{' --yes' if apply else ''}{' --accept-license' if accept_license else ''}"
+    return f"`digital-twin-universe install{flags} --agent-provider {agent_provider}`"
+
+
 def facts_hash(host: facts.HostFacts) -> str:
     return hashlib.sha256(json.dumps(host.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
 
@@ -217,12 +244,16 @@ def install(
         host = facts.host_facts(docker, accept_license, runner, deadline)
         if intelligence is None:
             agent_provider = resolve_agent_provider(agent_provider)
+        saved = read_plan(host) if apply else None
+        # Before the preflight, so the remedy names the conflict, not the setup of a provider that may go unused.
+        if saved is not None and saved.agent_provider != agent_provider:
+            raise provider_changed(saved.agent_provider, agent_provider, host.accept_license)
         agent, model = select_intelligence(intelligence, agent_provider, model, DEFAULT_INTELLIGENCE_MODELS)
         agent.preflight()
-        saved = read_plan(host) if apply else None
         pages = docs.fetch_docs(host, deadline)
-        resume = saved.session_id if saved and saved.agent_provider == agent_provider else None
-        session = PlanningSession(host, pages, agent, model, reasoning_effort, deadline, resume)
+        session = PlanningSession(
+            host, pages, agent, model, reasoning_effort, deadline, saved.session_id if saved else None
+        )
         plan = saved.plan if saved else session.plan()
         if saved is None:
             save_plan(
@@ -290,8 +321,7 @@ def _apply(
                 report.next = "read the failed step's reason and follow its source page before retrying"
                 if session.session_id is None:
                     report.notes.append(
-                        "No planning session to resume for a repair: the intelligence returned no session_id, "
-                        "or the saved plan was made through another agent provider."
+                        "No planning session to resume for a repair: the intelligence returned no session_id."
                     )
                 return
             repaired = True

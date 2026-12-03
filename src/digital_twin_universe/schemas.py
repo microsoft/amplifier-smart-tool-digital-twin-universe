@@ -9,10 +9,10 @@ AgentProvider = Literal["copilot", "amplifier-agent", "codex", "claude"]
 # Also the order an agent provider is picked in when none is named.
 AGENT_PROVIDERS: tuple[AgentProvider, ...] = ("copilot", "amplifier-agent", "codex", "claude")
 
-DEFAULT_INTELLIGENCE_MODEL = "gpt-6.1-sol"
+DEFAULT_INTELLIGENCE_MODEL = "gpt-6.2-sol"
 DEFAULT_INTELLIGENCE_MODELS: dict[AgentProvider, str] = {
     "copilot": DEFAULT_INTELLIGENCE_MODEL,
-    "amplifier-agent": "openai/gpt-6.1-sol",
+    "amplifier-agent": "openai/gpt-6.2-sol",
     "codex": DEFAULT_INTELLIGENCE_MODEL,
     "claude": "claude-opus-5-5",
 }

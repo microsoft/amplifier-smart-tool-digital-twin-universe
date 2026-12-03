@@ -2,14 +2,13 @@
 
 import asyncio
 import contextlib
-import dataclasses
 from importlib.metadata import version
 import shutil
 import subprocess
 import time
 from typing import Any
 
-from copilot import CopilotClient, PermissionHandler, Tool, ToolInvocation, ToolResult
+from copilot import CopilotClient, PermissionHandler, RuntimeConnection, Tool, ToolInvocation, ToolResult
 
 from digital_twin_universe.intelligence.schemas import AgentRequest, AgentResult
 from digital_twin_universe.intelligence.submission import (
@@ -20,16 +19,12 @@ from digital_twin_universe.intelligence.submission import (
 )
 from digital_twin_universe.schemas import DigitalTwinUniverseError
 
-# `is_terminal` arrived in github-copilot-sdk 1.0.13. Older releases keep the turn going after the submit call and
-# the loop below reads the submission when the turn ends, so the flag is an optimization, not a requirement.
-TOOL_FIELDS = {field.name for field in dataclasses.fields(Tool)}
-
 
 class CopilotIntelligence:
     """Runs agents through a Copilot CLI runtime on this machine, signed in as the GitHub CLI's user."""
 
     def __init__(self) -> None:
-        self.implementation = f"copilot-sdk {version('github-copilot-sdk')}"
+        self.implementation = f"copilot-sdk {version('microsoft-copilot-sdk')}"
         self._token: str | None = None
 
     def preflight(self) -> None:
@@ -37,7 +32,9 @@ class CopilotIntelligence:
 
     def run(self, request: AgentRequest) -> AgentResult:
         working_directory = str(request.workspace.path) if request.workspace is not None else None
-        client = CopilotClient(working_directory=working_directory, github_token=self._github_token())
+        # The default in-process runtime takes no working directory; a spawned one runs in the workspace.
+        runtime = RuntimeConnection.for_spawned_stdio(working_directory=working_directory)
+        client = CopilotClient(mode="coding-agent", runtime=runtime, github={"token": self._github_token()})
         return asyncio.run(self._run(client, request))
 
     def _github_token(self) -> str:
@@ -67,32 +64,34 @@ class CopilotIntelligence:
             submitted = invocation.arguments
             return ToolResult(text_result_for_llm="Submission received.")
 
+        available_tools: list[str] = []
+        tools: dict[str, Any] = {"available_tools": available_tools}
         session_options: dict[str, Any] = {
             "model": request.model,
-            "reasoning_effort": request.reasoning_effort,
-            "on_permission_request": PermissionHandler.approve_all,
-            "skip_custom_instructions": True,
-            "available_tools": [],
+            "inference": {"reasoning_effort": request.reasoning_effort},
+            "permissions": {"on_request": PermissionHandler.approve_all},
+            "instructions": {"skip_custom_instructions": True},
+            "tools": tools,
         }
         if request.workspace is not None:
             session_options["working_directory"] = str(request.workspace.path)
-            session_options["available_tools"] = ["view", "grep", "bash"]
+            available_tools.extend(["view", "grep", "bash"])
             if request.writable:
                 # bash is not sandboxed to the workspace; the caller's prompt bounds the agent
                 # and the caller validates before anything the agent wrote is kept.
-                session_options["available_tools"] = [*session_options["available_tools"], "edit", "write"]
+                available_tools.extend(["edit", "write"])
         if request.output_schema is not None:
-            submit_tool: dict[str, Any] = {
-                "name": SUBMIT_TOOL,
-                "description": "Submit your final answer. Call it exactly once, when you are done.",
-                "parameters": request.output_schema,
-                "handler": capture,
-                "skip_permission": True,
-            }
-            if "is_terminal" in TOOL_FIELDS:
-                submit_tool["is_terminal"] = True
-            session_options["tools"] = [Tool(**submit_tool)]
-            session_options["available_tools"] = [*session_options["available_tools"], SUBMIT_TOOL]
+            tools["definitions"] = [
+                Tool(
+                    name=SUBMIT_TOOL,
+                    description="Submit your final answer. Call it exactly once, when you are done.",
+                    parameters=request.output_schema,
+                    handler=capture,
+                    skip_permission=True,
+                    is_terminal=True,
+                )
+            ]
+            available_tools.append(SUBMIT_TOOL)
         deadline = time.monotonic() + request.timeout_seconds
         # Carried out of the try so the failure paths can name the session the caller could resume.
         session_id: str | None = None
