@@ -1,7 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
 import { app } from "@/lib/host";
-import type { Destroyed, Universe } from "@/lib/types";
+import type { Destroyed, Universe, UniverseList } from "@/lib/types";
 
 // The MCP SDK prefixes every tool failure; the rest is the library's message and remedy.
 const TOOL_ERROR_PREFIX = /^Error executing tool \S+: /;
@@ -24,12 +24,12 @@ function structured<T>(name: string, result: CallToolResult): T {
   return result.structuredContent as T;
 }
 
-/** The universes in a result of `list_universes` or `open_dashboard`. */
+/** The universes, readable or not, in a result of `list_universes` or `open_dashboard`. */
 export function universesFrom(
   result: CallToolResult,
   name = "open_dashboard",
-): Universe[] {
-  return structured<{ result: Universe[] }>(name, result).result;
+): UniverseList {
+  return structured<UniverseList>(name, result);
 }
 
 async function call(
@@ -39,7 +39,7 @@ async function call(
   return app.callServerTool({ name, arguments: args });
 }
 
-export async function listUniverses(): Promise<Universe[]> {
+export async function listUniverses(): Promise<UniverseList> {
   return universesFrom(await call("list_universes"), "list_universes");
 }
 
@@ -55,16 +55,7 @@ export async function destroyUniverse(id: string): Promise<Destroyed> {
     "destroy_universe",
     await call("destroy_universe", { id }),
   );
-  const remaining = result.remaining ?? {};
-  if (
-    result.outcome !== "removed" ||
-    result.state_removed !== true ||
-    Object.keys(result.errors ?? {}).length !== 0 ||
-    Object.keys(remaining).length !== 3 ||
-    !["containers", "networks", "volumes"].every(
-      (kind) => Array.isArray(remaining[kind]) && remaining[kind]?.length === 0,
-    )
-  ) {
+  if (!result.complete) {
     throw new DashboardError(
       `Cleanup of ${id} is incomplete: ${JSON.stringify(result)}. Inspect the reported resources and errors.`,
     );

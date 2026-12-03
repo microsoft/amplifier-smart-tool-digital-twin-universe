@@ -8,10 +8,10 @@ import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 import uvicorn
 
-from digital_twin_universe.adapters import mcp as mcp_adapter
 from digital_twin_universe.schemas import Dashboard, DigitalTwinUniverseError
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -29,15 +29,17 @@ VIEW_CSP = (
 )
 
 
-def create_app(sandbox_port: int, host: str = "127.0.0.1", static_dir: Path = STATIC_DIR) -> FastAPI:
+def create_app(
+    server: MCPServer, sandbox_port: int, host: str = "127.0.0.1", static_dir: Path = STATIC_DIR
+) -> FastAPI:
     """The host page, its assets, and the MCP server at `/mcp`.
 
     Args:
+        server: The MCP server to serve at `/mcp`, whose view the page renders.
         sandbox_port: Where `create_sandbox_app` is served, on the same host; the page loads the view from there.
         host: The interface the dashboard is bound to, which requests to `/mcp` must name.
         static_dir: The compiled host page and its assets.
     """
-    server = mcp_adapter.create_server()
     mcp_app = server.streamable_http_app(transport_security=_transport_security(host))
     # FastAPI runs only its own lifespan, never a mounted app's, and the session manager must be running to serve.
     app = FastAPI(
@@ -99,8 +101,8 @@ def create_sandbox_app(host_port: int, static_dir: Path = STATIC_DIR) -> FastAPI
     return app
 
 
-def serve_dashboard(port: int | None = None, host: str = "127.0.0.1") -> Dashboard:
-    """Serve the dashboard from daemon threads, so it lives until the process exits, and say where it is."""
+def serve_dashboard(server: MCPServer, port: int | None = None, host: str = "127.0.0.1") -> Dashboard:
+    """Serve the dashboard and `server` from daemon threads, so they live until the process exits, and say where."""
     # Bound and listening before this returns, so the URL it reports answers at once (connections queue until the
     # server thread accepts) and a held port is a named failure rather than uvicorn's own exit.
     sock = _bind(host, port)
@@ -111,12 +113,7 @@ def serve_dashboard(port: int | None = None, host: str = "127.0.0.1") -> Dashboa
         raise
     bound_port = int(sock.getsockname()[1])
     sandbox_port = int(sandbox_sock.getsockname()[1])
-    try:
-        apps = (create_app(sandbox_port, host), create_sandbox_app(bound_port))
-    except DigitalTwinUniverseError:
-        sock.close()
-        sandbox_sock.close()
-        raise
+    apps = (create_app(server, sandbox_port, host), create_sandbox_app(bound_port))
     # Uvicorn logs at warning; the MCP SDK's session manager would otherwise announce itself at info on stderr.
     logging.getLogger("mcp.server.streamable_http_manager").setLevel(logging.WARNING)
     for app, listening in zip(apps, (sock, sandbox_sock), strict=True):

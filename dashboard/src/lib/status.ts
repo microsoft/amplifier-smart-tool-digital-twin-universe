@@ -1,4 +1,4 @@
-export type Tone = "green" | "amber" | "orange" | "gray";
+export type Tone = "green" | "amber" | "orange" | "red" | "gray";
 
 export function toneForState(state: string): Tone {
   switch (state) {

@@ -15,8 +15,15 @@ from digital_twin_universe.adapters import mcp as mcp_adapter
 from digital_twin_universe.schemas import DigitalTwinUniverseError
 
 
+async def test_the_library_returns_the_server_with_every_tool(state_root: Path) -> None:
+    async with Client(lib.mcp_server()) as client:
+        tools = await client.list_tools()
+
+    assert {tool.name for tool in tools.tools} == MCP_TOOLS
+
+
 async def test_tools_are_listed_with_their_input_schemas(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
 
     assert set(tools) == MCP_TOOLS
@@ -30,7 +37,7 @@ async def test_tools_are_listed_with_their_input_schemas(state_root: Path) -> No
 
 
 async def test_only_open_dashboard_renders_the_view_and_only_for_the_model(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
 
     assert tools["open_dashboard"].meta == {"ui": {"resourceUri": mcp_adapter.VIEW_URI, "visibility": ["model"]}}
@@ -39,7 +46,7 @@ async def test_only_open_dashboard_renders_the_view_and_only_for_the_model(state
 
 
 async def test_annotations_mark_reads_and_the_destructive_tool(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
 
     for name in ("open_dashboard", "list_universes", "universe_status"):
@@ -52,7 +59,7 @@ async def test_annotations_mark_reads_and_the_destructive_tool(state_root: Path)
 
 
 async def test_the_view_is_one_self_contained_html_document_allowed_the_clipboard(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         result = await client.read_resource(mcp_adapter.VIEW_URI)
 
     [content] = result.contents
@@ -65,23 +72,38 @@ async def test_the_view_is_one_self_contained_html_document_allowed_the_clipboar
 
 
 async def test_an_empty_machine_lists_nothing(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         listed = await client.call_tool("list_universes", {})
 
     assert not listed.is_error
-    assert listed.structured_content == {"result": []}
+    assert listed.structured_content == {"universes": [], "unreadable": []}
+
+
+async def test_a_universe_whose_record_cannot_be_read_is_listed_as_unreadable(state_root: Path) -> None:
+    (state_root / "dtu-broken").mkdir(parents=True)
+    (state_root / "dtu-broken" / "universe.json").write_text('{"partial":', encoding="utf-8")
+
+    async with Client(lib.mcp_server()) as client:
+        listed = await client.call_tool("list_universes", {})
+
+    assert not listed.is_error
+    assert listed.structured_content is not None
+    assert listed.structured_content["universes"] == []
+    [entry] = listed.structured_content["unreadable"]
+    assert (entry["id"], entry["code"]) == ("dtu-broken", "state-unreadable")
+    assert "com.docker.compose.project=dtu-broken" in entry["remedy"]
 
 
 async def test_open_dashboard_returns_the_list(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         result = await client.call_tool("open_dashboard", {})
 
     assert not result.is_error
-    assert result.structured_content == {"result": []}
+    assert result.structured_content == {"universes": [], "unreadable": []}
 
 
 async def test_the_server_reports_the_package_version(state_root: Path) -> None:
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         server_info = client.server_info
 
     assert server_info is not None
@@ -93,7 +115,7 @@ async def test_an_unknown_id_is_a_tool_error_carrying_the_message_and_remedy(sta
         lib.status("dtu-nope-0000")
     expected = f"{raised.value.message} {raised.value.remedy}"
 
-    async with Client(mcp_adapter.create_server()) as client:
+    async with Client(lib.mcp_server()) as client:
         for name in ("universe_status", "destroy_universe", "open_dashboard"):
             result = await client.call_tool(name, {"id": "dtu-nope-0000"})
 
@@ -105,7 +127,7 @@ async def test_an_unknown_id_is_a_tool_error_carrying_the_message_and_remedy(sta
 
 def test_an_uncompiled_view_says_how_to_build_it(tmp_path: Path) -> None:
     with pytest.raises(DigitalTwinUniverseError) as raised:
-        mcp_adapter.create_server(tmp_path / "missing.html")
+        mcp_adapter.create_server(lib.list_universes, lib.status, lib.destroy, tmp_path / "missing.html")
 
     assert raised.value.code == "dashboard-not-compiled"
     assert mcp_adapter.BUILD_COMMAND in raised.value.remedy
@@ -122,4 +144,4 @@ async def test_the_cli_serves_the_tools_over_stdio(tmp_path: Path) -> None:
         listed = await client.call_tool("list_universes", {})
 
     assert {tool.name for tool in tools.tools} == MCP_TOOLS
-    assert listed.structured_content == {"result": []}
+    assert listed.structured_content == {"universes": [], "unreadable": []}

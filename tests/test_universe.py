@@ -1,5 +1,6 @@
 """The universe capabilities apart from Docker: state, measurement, failure naming, and the CLI over them."""
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,8 +11,9 @@ from python_on_whales.exceptions import DockerException, NoSuchContainer
 from typer.testing import CliRunner
 
 from digital_twin_universe import lib
-from digital_twin_universe.capabilities.universe import compose, state
+from digital_twin_universe.capabilities.universe import compose, files, state
 from digital_twin_universe.capabilities.universe import launch as launch_module
+from digital_twin_universe.capabilities.universe import status as status_module
 from digital_twin_universe.capabilities.universe.compose import universe_state, urls
 from digital_twin_universe.cli import app, main
 from digital_twin_universe.schemas import (
@@ -21,8 +23,11 @@ from digital_twin_universe.schemas import (
     ExecResult,
     Health,
     Service,
+    Stopped,
     Transfer,
     Universe,
+    UniverseList,
+    UnreadableUniverse,
     Url,
     UrlSpec,
 )
@@ -251,24 +256,128 @@ def _universe(id: str) -> Universe:
     )
 
 
-def test_list_prints_a_json_array_of_universes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        lib, "list_universes", lambda config=None: [_universe("dtu-demo-0000"), _universe("dtu-demo-1111")]
+def test_list_prints_the_universes_and_the_unreadable_ones_and_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    unreadable = UnreadableUniverse(
+        id="dtu-broken", state_path=Path("/state/dtu-broken"), code="state-unreadable", reason="Why.", remedy="Do."
     )
+    listed = UniverseList(universes=[_universe("dtu-demo-0000"), _universe("dtu-demo-1111")], unreadable=[unreadable])
+    monkeypatch.setattr(lib, "list_universes", lambda config=None: listed)
 
     result = runner.invoke(app, ["list"])
 
     assert result.exit_code == 0
-    assert [universe["id"] for universe in json.loads(result.stdout)] == ["dtu-demo-0000", "dtu-demo-1111"]
+    printed = json.loads(result.stdout)
+    assert [universe["id"] for universe in printed["universes"]] == ["dtu-demo-0000", "dtu-demo-1111"]
+    assert printed["unreadable"] == [
+        {
+            "id": "dtu-broken",
+            "state_path": "/state/dtu-broken",
+            "code": "state-unreadable",
+            "reason": "Why.",
+            "remedy": "Do.",
+        }
+    ]
 
 
-def test_list_of_nothing_is_an_empty_array(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(lib, "list_universes", lambda config=None: [])
+def test_list_of_nothing_is_two_empty_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lib, "list_universes", lambda config=None: UniverseList(universes=[], unreadable=[]))
 
     result = runner.invoke(app, ["list"])
 
     assert result.exit_code == 0
-    assert json.loads(result.stdout) == []
+    assert json.loads(result.stdout) == {"universes": [], "unreadable": []}
+
+
+@pytest.mark.parametrize(
+    ("damage", "code"),
+    [
+        (lambda path: path.write_text('{"partial":', encoding="utf-8"), "state-unreadable"),
+        (lambda path: path.write_bytes(b"\xff\xfe"), "state-unreadable"),
+        (
+            lambda path: path.write_text(universe_record("dtu-other-2222").model_dump_json(), encoding="utf-8"),
+            "state-identity-mismatch",
+        ),
+    ],
+    ids=["invalid-json", "not-utf8", "id-mismatch"],
+)
+def test_a_damaged_record_is_listed_as_unreadable_beside_the_healthy_universes(
+    state_root: Path, monkeypatch: pytest.MonkeyPatch, damage: Callable[[Path], object], code: str
+) -> None:
+    for id in ("dtu-demo-0000", "dtu-broken-1111", "dtu-demo-2222"):
+        state.write(universe_record(id))
+    damage(state_root / "dtu-broken-1111" / state.RECORD_FILE)
+    monkeypatch.setattr(status_module, "measure", lambda record: _universe(record.id))
+
+    listed = lib.list_universes()
+
+    assert [universe.id for universe in listed.universes] == ["dtu-demo-0000", "dtu-demo-2222"]
+    [entry] = listed.unreadable
+    assert (entry.id, entry.state_path, entry.code) == ("dtu-broken-1111", state_root / "dtu-broken-1111", code)
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.status("dtu-broken-1111")
+    assert (entry.code, entry.reason, entry.remedy) == (raised.value.code, raised.value.message, raised.value.remedy)
+    assert "com.docker.compose.project=dtu-broken-1111" in entry.remedy
+    assert "digital-twin-universe destroy --id dtu-broken-1111" in entry.remedy
+    assert [universe.id for universe in status_module.list_under(Path("/profiles"))] == [
+        "dtu-demo-0000",
+        "dtu-demo-2222",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "complete"),
+    [
+        (Stopped(id="dtu-demo-0000", outcome="stopped", running=[]), True),
+        (Stopped(id="dtu-demo-0000", outcome="incomplete", running=["dtu-demo-0000-app-1"]), False),
+        (
+            Destroyed(
+                id="dtu-demo-0000",
+                removed=["dtu-demo-0000-app-1"],
+                outcome="removed",
+                remaining={"containers": [], "networks": [], "volumes": []},
+                state_removed=True,
+            ),
+            True,
+        ),
+        (
+            Destroyed(
+                id="dtu-demo-0000",
+                removed=[],
+                outcome="residue",
+                remaining={"containers": ["dtu-demo-0000-app-1"], "networks": [], "volumes": []},
+            ),
+            False,
+        ),
+    ],
+)
+def test_complete_is_serialized_and_a_stored_value_cannot_override_it(
+    model: Stopped | Destroyed, complete: bool
+) -> None:
+    dumped = model.model_dump(mode="json")
+
+    assert dumped["complete"] is complete
+    assert json.loads(model.model_dump_json())["complete"] is complete
+    assert type(model).model_validate({**dumped, "complete": not complete}).complete is complete
+
+
+def test_a_cleanup_receipt_round_trips_with_its_complete_field(state_root: Path) -> None:
+    record = universe_record()
+    state.write(record)
+    result = Destroyed(
+        id=record.id,
+        removed=[],
+        outcome="removed",
+        remaining={"containers": [], "networks": [], "volumes": []},
+        state_removed=False,
+    )
+    state.remember_cleanup(record, result)
+
+    receipt = state.cleanup_receipt(record.id)
+
+    assert receipt is not None
+    assert receipt[1] == result
+    assert not receipt[1].complete
+    assert receipt[1].model_copy(update={"state_removed": True}).complete
 
 
 def test_status_prints_the_universe(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,6 +410,35 @@ def test_file_push_and_pull_pass_their_arguments_through(monkeypatch: pytest.Mon
     assert (pushed.exit_code, pulled.exit_code) == (0, 0)
     assert seen == {"push": ("dtu-demo-0000", Path("src"), "/w"), "pull": ("dtu-demo-0000", "/var/log/a", Path())}
     assert json.loads(pushed.stdout) == {"source": "src", "destination": "/w", "files": 1}
+
+
+@pytest.mark.parametrize(
+    ("source", "landing", "counted"),
+    [("/reports/.", "out", 3), ("/reports/./", "out", 3), ("/reports", "out/reports", 2)],
+)
+def test_a_pull_reports_where_docker_cp_puts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, landing: str, counted: int
+) -> None:
+    destination = tmp_path / "out"
+    destination.mkdir()
+    (destination / "already-here.txt").write_text("not from the twin")
+    twin = SimpleNamespace(name="twin-container")
+    monkeypatch.setattr(files.state, "read", lambda id: object())
+    monkeypatch.setattr(files, "running_twin", lambda record: twin)
+
+    def copy(id: str, source_pair: tuple[str, str], into: Path) -> None:
+        target = into if source_pair[1].rstrip("/").endswith("/.") else into / "reports"
+        target.mkdir(exist_ok=True)
+        (target / "a.txt").write_text("a")
+        (target / "b.txt").write_text("b")
+
+    monkeypatch.setattr(files, "_in_twin", lambda container, script: "yes")
+    monkeypatch.setattr(files, "_copy", copy)
+
+    transfer = files.pull_files("dtu-demo-0000", source, destination)
+
+    assert transfer.destination == str(tmp_path / landing)
+    assert transfer.files == counted
 
 
 def test_destroy_prints_what_was_removed(monkeypatch: pytest.MonkeyPatch) -> None:

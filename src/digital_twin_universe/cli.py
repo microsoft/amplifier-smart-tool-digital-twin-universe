@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 import contextlib
-import json
 from pathlib import Path
 import threading
 from typing import Annotated, Any
@@ -16,7 +15,6 @@ from typer.core import TyperCommand, TyperOption
 from typer.models import CommandFunctionType
 
 from digital_twin_universe import lib
-from digital_twin_universe.adapters import mcp as mcp_adapter
 from digital_twin_universe.core.skill import DISTRIBUTION
 from digital_twin_universe.schemas import (
     DEFAULT_INTELLIGENCE_MODELS,
@@ -298,10 +296,10 @@ def launch(
 def list_(docker_host: Annotated[str | None, typer.Option(help=DOCKER_HOST_HELP)] = None) -> None:
     """List every universe launched from this machine, oldest first, measured now. Deterministic.
 
-    Prints a JSON array of universes; an empty machine prints `[]`.
+    Prints JSON with `universes`, the universes measured now, and `unreadable`, each universe whose record cannot be
+    read with its `reason` and `remedy`; an empty machine prints both empty. Exits 0 even when some are unreadable.
     """
-    universes = lib.list_universes(config=_backend_config(docker_host))
-    typer.echo(json.dumps([universe.model_dump(mode="json") for universe in universes], indent=2))
+    typer.echo(lib.list_universes(config=_backend_config(docker_host)).model_dump_json(indent=2))
 
 
 @app.command()
@@ -454,7 +452,7 @@ def mcp() -> None:
     and stdout until the client disconnects; prints nothing else to stdout. Exits 1 with the cause and remedy
     when the dashboard is not compiled.
     """
-    mcp_adapter.run_stdio()
+    lib.mcp_server().run("stdio")
 
 
 def main() -> int:

@@ -16,6 +16,11 @@ path does not back up another service's data or every volume.
 Destroy only what you launched. `list` shows every universe launched from this machine,
 including ones another agent or person is using.
 
+`destroy` also removes a universe that `list` reports under `unreadable`, by its Compose project label and
+with the same ownership checks. The damaged record is never rewritten; it goes with the state directory.
+When the record is no longer a JSON object naming this id with a `docker_host`, pass `--docker-host URI`
+with the endpoint the universe was launched against, or destroy raises `docker-endpoint-required`.
+
 ```bash
 digital-twin-universe destroy --id dtu-hello-1a2b
 ```
@@ -32,7 +37,8 @@ whatever runs in the twin.
 
 ## Arguments
 
-- `--docker-host URI`: the original Docker endpoint. Required for legacy records without a pinned endpoint.
+- `--docker-host URI`: the original Docker endpoint. Required for legacy records without a pinned endpoint,
+  and for an unreadable record that cannot give its endpoint.
   Library callers pass `config=BackendConfig(docker_host=...)`. This selects the endpoint for this call only;
   the record is not adopted or changed. An explicit endpoint that differs from a pinned record is refused.
 
@@ -50,8 +56,8 @@ whatever runs in the twin.
 - `remaining`: observed containers, networks, and volumes; `null` for a failed inventory.
 - `errors`: inspection, removal, or state-cleanup errors.
 - `state_removed`: whether the management state directory is gone.
+- `complete`: true only when every inventory is empty, the state is gone, and there are no errors.
 
 Exit 0 requires complete observed cleanup; residue or uncertainty exits 1 and retains recovery information.
-The library's `complete` property checks all observations; `require_removed()` raises `cleanup-incomplete`
-otherwise. A completed cleanup receipt is retained outside the removed directory, so repeating destroy can
+The library's `require_removed()` raises `cleanup-incomplete` when `complete` is false. A completed cleanup receipt is retained outside the removed directory, so repeating destroy can
 return the same result without repeating Docker effects.

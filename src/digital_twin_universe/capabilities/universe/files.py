@@ -229,9 +229,15 @@ def pull_files(id: str, source: str, destination: Path) -> Transfer:
             f"{source} does not exist in the twin of universe {id}.",
             f"Pass a path that exists in the twin; `digital-twin-universe exec --id {id} --command 'ls -la {source}'` shows it.",
         )
-    landing = destination / PurePosixPath(source).name if destination.is_dir() else destination
+    inside = destination.is_dir() and not _copies_contents(source)
+    landing = destination / PurePosixPath(source).name if inside else destination
     _copy(id, (twin.name, source), destination)
     return Transfer(source=source, destination=str(landing), files=_count_files(landing))
+
+
+def _copies_contents(source: str) -> bool:
+    """Whether `docker cp` copies the directory's contents rather than the directory, as it does for `<dir>/.`."""
+    return posixpath.basename(source.rstrip("/")) == "."
 
 
 def _copy(id: str, source: Path | tuple[str, str], destination: Path | tuple[str, str]) -> None:

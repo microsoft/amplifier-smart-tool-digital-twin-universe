@@ -5,9 +5,14 @@ import re
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
+from python_on_whales import ClientNotFoundError
 from python_on_whales.exceptions import DockerException
 
-from digital_twin_universe.capabilities.universe.compose import compose_client, translate_docker_error
+from digital_twin_universe.capabilities.universe.compose import (
+    compose_client,
+    docker_unavailable,
+    translate_docker_error,
+)
 from digital_twin_universe.schemas import DigitalTwinUniverseError, UrlSpec
 
 PROFILE_DIRECTORY = Path(".agents") / "digital-twin-universe"
@@ -104,6 +109,8 @@ def read_config(path: Path, profiles: list[str] | None = None) -> dict[str, Any]
     """
     try:
         return compose_client(compose_files=[path], profiles=profiles).compose.config(return_json=True)
+    except ClientNotFoundError as error:
+        raise docker_unavailable() from error
     except DockerException as error:
         raise _profile_error(path, error) from error
 

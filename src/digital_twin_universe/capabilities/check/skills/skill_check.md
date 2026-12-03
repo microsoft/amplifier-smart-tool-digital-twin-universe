@@ -23,7 +23,9 @@ report.ok, [missing.remedy for missing in report.prerequisites if not missing.pr
 
 ## Arguments
 
-None.
+None on the CLI.
+
+- `config`, library only: a `BackendConfig` whose `docker_host` is the Docker endpoint to probe.
 
 ## Result
 

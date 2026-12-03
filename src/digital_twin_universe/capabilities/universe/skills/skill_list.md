@@ -9,13 +9,18 @@ account, including other agents' work; destroy only the ones you launched.
 digital-twin-universe list
 
 # ids of the universes still running
-digital-twin-universe list | jq -r '.[] | select(.state == "running") | .id'
+digital-twin-universe list | jq -r '.universes[] | select(.state == "running") | .id'
+
+# universes whose record cannot be read, with what to do
+digital-twin-universe list | jq -r '.unreadable[] | "\(.id): \(.reason) \(.remedy)"'
 ```
 
 ```python
 from digital_twin_universe.lib import list_universes
 
-[(universe.id, universe.state, universe.urls) for universe in list_universes()]
+listed = list_universes()
+[(universe.id, universe.state, universe.urls) for universe in listed.universes]
+[(entry.id, entry.reason, entry.remedy) for entry in listed.unreadable]
 ```
 
 A universe is listed for as long as its record exists under
@@ -29,12 +34,19 @@ the record.
   Library callers pass `config=BackendConfig(docker_host=...)`. This selects the endpoint for this call only;
   the record is not adopted or changed. An explicit endpoint that differs from a pinned record is refused.
 
-None.
-
 ## Result
 
-A JSON array on stdout, one `Universe` per universe in the shape `launch` prints: `id`, `name`,
-`description`, `profile_path`, `twin_machine`, `state`, `services`, `urls`, `state_path`, and
-`created_at`. `state` is `running`, `starting`, `degraded`, or `stopped`;
-`digital-twin-universe launch --help` describes every field. A machine with no universes prints
-`[]` without asking Docker.
+`UniverseList` JSON on stdout, `{"universes": [...], "unreadable": [...]}`, exit 0.
+
+- `universes`: one `Universe` per universe, oldest first, in the shape `launch` prints: `id`,
+  `name`, `description`, `profile_path`, `twin_machine`, `state`, `services`, `urls`,
+  `state_path`, and `created_at`. `state` is `running`, `starting`, `degraded`, or `stopped`;
+  `digital-twin-universe launch --help` describes every field.
+- `unreadable`: each universe whose `universe.json` cannot be read, so it cannot be measured or
+  reached by `status`, `exec`, or `stop`. Each has `id`, which is also its Docker Compose project
+  name, `state_path`, `code` (`state-unreadable` or `state-identity-mismatch`), `reason`, and
+  `remedy`, which names `digital-twin-universe destroy --id <id>` to remove its Docker resources
+  and state. Its containers may still be running: its Docker resources carry the label
+  `com.docker.compose.project=<id>`.
+
+A machine with no universes prints both lists empty without asking Docker.

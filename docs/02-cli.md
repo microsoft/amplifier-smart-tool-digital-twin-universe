@@ -103,7 +103,7 @@ current context as authoritative for all of them.
 digital-twin-universe list
 ```
 
-`lib.list_universes()`, printed as a JSON array. An empty machine prints `[]` and exits 0.
+`lib.list_universes()`, printed as JSON: `{"universes": [...], "unreadable": [...]}`. Each universe whose record cannot be read is in `unreadable` with its `id`, `state_path`, `code`, `reason`, and `remedy`, and the command still exits 0. An empty machine prints both lists empty.
 
 ## digital-twin-universe status
 
@@ -143,7 +143,7 @@ from a stopped container.
 digital-twin-universe stop --id <id> [--timeout-seconds 10] [--docker-host URI]
 ```
 
-`lib.stop()`, printed as JSON. Preserves containers, volumes, and state. Exits 0 only when cessation is observed;
+`lib.stop()`, printed as JSON, with `complete` saying whether cessation was observed. Preserves containers, volumes, and state. Exits 0 only when cessation is observed;
 `incomplete` or `unknown` exits 1. The grace period is 1 to 300 seconds. Stop does not replay or resume commands.
 
 ## digital-twin-universe export-files
@@ -164,9 +164,12 @@ reports `export-unsupported`; Linux/WSL/macOS use bounded pipe handling.
 digital-twin-universe destroy --id <id>
 ```
 
-`lib.destroy()`, printed as JSON. Exits 0 only for observed complete cleanup; residue or unknown state exits 1
+`lib.destroy()`, printed as JSON, with `complete` saying whether cleanup was observed complete. Exits 0 only for observed complete cleanup; residue or unknown state exits 1
 and retains recovery information. Unrelated and external resources are preserved. Repeating a completed
 destroy returns its retained receipt. This does not replace exporting needed data first.
+
+It also removes a universe `list` reports as `unreadable`, without rewriting its record. Add
+`--docker-host URI` with the endpoint it was launched against when the record cannot give it.
 
 ## digital-twin-universe dashboard
 
@@ -182,7 +185,7 @@ digital-twin-universe dashboard [--port <n>] [--host 127.0.0.1]
 digital-twin-universe mcp
 ```
 
-`digital_twin_universe.adapters.mcp.create_server()` over stdio, for MCP clients that launch the server themselves. stdin and stdout carry only MCP messages until the client disconnects. Exits 1 with `dashboard-not-compiled` when the view is missing.
+`lib.mcp_server()` over stdio, for MCP clients that launch the server themselves. stdin and stdout carry only MCP messages until the client disconnects. Exits 1 with `dashboard-not-compiled` when the view is missing.
 
 ## Adding a command
 

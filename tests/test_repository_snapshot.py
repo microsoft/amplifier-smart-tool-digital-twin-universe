@@ -269,6 +269,20 @@ def test_snapshot_file_bound_is_explicit(repository: Path, tmp_path: Path, monke
     assert not (tmp_path / "snapshot").exists()
 
 
+def test_missing_git_tells_the_caller_to_install_it(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        snapshots.export(repository, tmp_path / "snapshot")
+    assert raised.value.code == "git-missing"
+    assert "Install Git" in raised.value.remedy
+    assert "smaller checkout" not in raised.value.remedy
+    assert not (tmp_path / "snapshot").exists()
+
+
 def test_public_archive_has_exact_source_and_provenance_without_attribute_transforms(
     repository: Path,
     tmp_path: Path,

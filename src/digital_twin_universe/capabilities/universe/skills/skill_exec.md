@@ -60,11 +60,16 @@ image's `WORKDIR`, else `/`.
 - `--user USER`: run as this user, a name or uid in the twin, instead of the twin's own.
 - `--workdir PATH`: run in this directory in the twin instead of the twin's own.
 - `--timeout-seconds N`: how long `--command` may run before the tool gives up on it. Defaults
-  to 300. Ignored for the interactive shell. 0 or less gives up at once. On timeout the command
-  is abandoned, not killed: whatever it started keeps running in the twin. For anything long,
+  to 300. Ignored for the interactive shell. Less than 1 is refused with `execution-limit-invalid`
+  before the command starts. On timeout the command is abandoned, not killed: whatever it
+  started keeps running in the twin. For anything long,
   start it in the background (`nohup ... &`) and poll it with further `exec` calls.
-- Library: `execute(id, command, user=None, workdir=None, timeout_seconds=300)` and `shell(id,
-  user=None, workdir=None)`, which returns the shell's exit code.
+- `max_output_bytes`, library only: how many bytes of stdout, and of stderr, the result keeps.
+  Defaults to 1048576. 1 to 16777216, else `execution-limit-invalid`. The CLI has no flag for it
+  and keeps 1048576.
+- Library: `execute(id, command, user=None, workdir=None, timeout_seconds=300,
+  max_output_bytes=1048576, config=None)` and `shell(id, user=None, workdir=None, config=None)`,
+  which returns the shell's exit code.
 
 ## Result
 
@@ -72,8 +77,12 @@ With `--command`, `ExecResult` JSON on stdout, whatever the exit code, and nothi
 while the command runs:
 
 - `exit_code`: the command's exit code.
-- `stdout`: everything the command wrote to stdout.
-- `stderr`: everything the command wrote to stderr.
+- `stdout`: what the command wrote to stdout, up to `max_output_bytes`.
+- `stderr`: what the command wrote to stderr, up to `max_output_bytes`.
+- `stdout_truncated` and `stderr_truncated`: true when that stream passed `max_output_bytes` and
+  the rest was dropped. The output is then incomplete: redirect the stream to a file in the twin
+  (`cmd > /tmp/out.log 2>&1`) and `file-pull` it, or, for a command safe to repeat, run it again
+  from the library with a higher `max_output_bytes`.
 
 The CLI exits with `exit_code`. A non-zero code is a result, not a failure: `execute` returns
 it and raises nothing. When Docker cannot start the command, its own message is the result too:

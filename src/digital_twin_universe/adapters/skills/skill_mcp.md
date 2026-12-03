@@ -19,24 +19,21 @@ digital-twin-universe mcp
 digital-twin-universe mcp < /dev/null
 ```
 
-The library has no `mcp` function. The command calls `run_stdio()` in
-`digital_twin_universe.adapters.mcp`, which builds the server with `create_server()` and runs
-it on stdio:
+The command serves `mcp_server()` from the library on stdio. A library caller gets the same
+server and serves it over any MCP transport:
 
 ```python
-from digital_twin_universe.adapters.mcp import create_server
+from digital_twin_universe.lib import mcp_server
 
-server = create_server()
-server.run("stdio")  # or server.streamable_http_app() to mount it in an ASGI app
+server = mcp_server()
+server.run("stdio")  # or mount server.streamable_http_app() in an ASGI app
 ```
 
 ## Arguments
 
-None. The command takes no options beyond `-h` and `--help`.
-
-- `view`, library only: the compiled view `create_server` serves as
-  `ui://digital-twin-universe/dashboard`. Defaults to `adapters/static/mcp_app.html` in the
-  package, read once when the server is created.
+None. The command takes no options beyond `-h` and `--help`, and `mcp_server()` takes no
+arguments. The view it serves as `ui://digital-twin-universe/dashboard` is
+`adapters/static/mcp_app.html` in the package, read once when the server is created.
 
 ## Result
 
@@ -50,15 +47,18 @@ the same JSON as the CLI command each wraps:
 - `open_dashboard(id?)`: every universe, as `list` returns them, rendered as the dashboard view
   in hosts that support MCP Apps. `id` opens the view with that universe selected and must
   name an existing universe. Read-only, and visible to the model only.
-- `list_universes()`: every universe launched from this machine, oldest first, measured now,
-  as `list` returns them; `[]` when there are none. Read-only.
+- `list_universes()`: every universe launched from this machine, as `list` returns them:
+  `universes`, oldest first and measured now, and `unreadable`, each universe whose record
+  cannot be read with its `id`, `state_path`, `code`, `reason`, and `remedy`. Both are empty
+  when there are none. Read-only.
 - `universe_status(id)`: one universe measured now, as `status` returns it: `id`, `name`,
   `description`, `profile_path`, `twin_machine`, `state` (`starting`, `running`,
   `degraded`, or `stopped`), `services`, `urls`, `state_path`, and `created_at`. Read-only.
-- `destroy_universe(id)`: takes the universe down as `destroy` does and returns `id` and
-  `removed`, the containers, networks, and volumes removed. Built images stay. Destructive and
-  annotated idempotent, though a second call fails with `universe-not-found`.
+- `destroy_universe(id)`: takes the universe down as `destroy` does and returns the same
+  `Destroyed` JSON: `id`, `removed`, `outcome`, `remaining`, `errors`, `state_removed`, and
+  `complete`, true only when cleanup was observed complete. Built images stay. Destructive and
+  annotated idempotent: repeating a completed destroy returns its retained receipt.
 
 The one resource is `ui://digital-twin-universe/dashboard`, `text/html;profile=mcp-app`: the
-dashboard view, which lists every universe with its state and URLs and offers a destroy
-button, calling the tools above. It may write to the clipboard. Closing it destroys nothing.
+dashboard view, which lists every universe with its state and URLs, and each unreadable one
+with its reason and remedy, and offers a destroy button, calling the tools above. It may write to the clipboard. Closing it destroys nothing.

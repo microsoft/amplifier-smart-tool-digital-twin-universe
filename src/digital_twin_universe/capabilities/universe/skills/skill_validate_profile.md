@@ -80,6 +80,7 @@ Warning codes, all about the twin except the last:
 
 - `--profile TEXT`: a profile name, a Compose file, or a directory holding one, resolved as
   above. Required. The library also takes a `Path`.
+- `config`, library only: a `BackendConfig` whose `docker_host` is the Docker endpoint Compose reads with.
 
 ## Result
 

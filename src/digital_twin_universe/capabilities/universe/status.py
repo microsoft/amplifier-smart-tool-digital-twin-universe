@@ -4,7 +4,7 @@ from pathlib import Path
 
 from digital_twin_universe.capabilities.universe import state
 from digital_twin_universe.capabilities.universe.compose import measure
-from digital_twin_universe.schemas import Universe
+from digital_twin_universe.schemas import Universe, UniverseList
 
 
 def status(id: str) -> Universe:
@@ -12,12 +12,10 @@ def status(id: str) -> Universe:
     return measure(state.read(id))
 
 
-def list_universes() -> list[Universe]:
-    """Every universe launched from this machine, oldest first, each measured now."""
-    records = state.read_all()
-    if not records:
-        return []
-    return [measure(record) for record in records]
+def list_universes() -> UniverseList:
+    """Every universe launched from this machine, oldest first, each measured now, and those that cannot be read."""
+    records, unreadable = state.read_recorded()
+    return UniverseList(universes=[measure(record) for record in records], unreadable=unreadable)
 
 
 def list_under(directory: Path) -> list[Universe]:

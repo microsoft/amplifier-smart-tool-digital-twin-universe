@@ -5,6 +5,7 @@ const TONES: Record<Tone, string> = {
   green: "bg-emerald-500",
   amber: "bg-amber-400",
   orange: "bg-orange-500",
+  red: "bg-destructive",
   gray: "bg-zinc-400",
 };
 

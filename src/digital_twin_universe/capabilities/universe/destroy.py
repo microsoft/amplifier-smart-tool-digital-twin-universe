@@ -1,7 +1,8 @@
 """Destroy: take a universe down and forget it."""
 
 from collections.abc import Callable
-from typing import Literal
+from pathlib import Path
+from typing import Literal, NamedTuple
 
 from python_on_whales import ClientNotFoundError, DockerClient
 from python_on_whales.exceptions import DockerException, NoSuchNetwork, NoSuchVolume
@@ -11,10 +12,12 @@ from digital_twin_universe.capabilities.universe import cleanup_volumes, state
 from digital_twin_universe.capabilities.universe.compose import (
     PROJECT_LABEL,
     compose_client,
+    endpoint_host,
     record_host,
     translate_docker_error,
 )
-from digital_twin_universe.schemas import Destroyed
+from digital_twin_universe.capabilities.universe.runtime import CURRENT
+from digital_twin_universe.schemas import Destroyed, DigitalTwinUniverseError
 
 # A process running as PID 1 gets no default SIGTERM handler, so `sleep infinity`, `python -m http.server`, and
 # mitmdump all sit out Compose's ten second grace period. Destroy removes the volumes anyway, so there is nothing
@@ -22,30 +25,71 @@ from digital_twin_universe.schemas import Destroyed
 STOP_TIMEOUT_SECONDS = 1
 
 
+class _Owned(NamedTuple):
+    """What teardown needs: the Compose project, the Docker endpoint it is on, and its record when that is readable."""
+
+    id: str
+    docker_host: str | None
+    record: state.UniverseRecord | None
+
+
 def destroy(id: str) -> Destroyed:
     with state.lifecycle_lock(id):
         receipt = state.cleanup_receipt(id)
         if receipt is not None:
-            record, result = receipt
-            record_host(record)
-            if not record.state_path.exists():
+            docker_host, result = receipt
+            endpoint_host(id, docker_host)
+            if not (state.root() / id).exists():
                 return result.model_copy(update={"state_removed": True})
         return _destroy_owned(id)
 
 
 def _destroy_owned(id: str) -> Destroyed:
-    """Take down the project and forget it only when every owned resource is observed absent."""
-    record = state.read(id)
+    """Take down the project and forget it only when every owned resource is observed absent.
+
+    A record that cannot be read is never rewritten: its project is taken down by label on the endpoint the record
+    still names or the caller names, and the damaged record goes only with its state directory.
+    """
+    try:
+        record = state.read(id)
+    except DigitalTwinUniverseError as error:
+        if error.code not in ("state-unreadable", "state-identity-mismatch"):
+            raise
+        host = _unreadable_host(id, error)
+        return _teardown(_Owned(id, host, None), _unrecorded_client(id, host))
     client = compose_client(id)
     record.phase = "destroying"
     state.write(record)
-    inventories = _inventories(
-        client, id, _external_resources(record, "volumes"), _external_resources(record, "networks")
-    )
+    return _teardown(_Owned(id, record_host(record), record), client)
+
+
+def _unreadable_host(id: str, unreadable: DigitalTwinUniverseError) -> str | None:
+    recorded = state.salvaged_host(id)
+    if recorded is None and not CURRENT.get().docker_host:
+        raise DigitalTwinUniverseError(
+            "docker-endpoint-required",
+            f"Universe {id} has a record that cannot give its Docker endpoint. {unreadable.message}",
+            "Pass the Docker endpoint it was launched against: --docker-host URI on the command, or "
+            "BackendConfig(docker_host=...) in the library. The endpoint is used only for this call; no origin is "
+            "guessed or saved.",
+            universe_id=id,
+        ) from unreadable
+    return endpoint_host(id, recorded)
+
+
+def _unrecorded_client(id: str, host: str | None) -> DockerClient:
+    lifecycle = state.root() / id / state.LIFECYCLE_FILE
+    return DockerClient(host=host, compose_project_name=id, compose_files=[lifecycle] if lifecycle.is_file() else [])
+
+
+def _teardown(owned: _Owned, client: DockerClient) -> Destroyed:
+    id, path = owned.id, state.root() / owned.id
+    external_volumes = _external_resources(path, "volumes")
+    inventories = _inventories(client, id, external_volumes, _external_resources(path, "networks"))
     try:
         before = {kind: inventory() for kind, inventory in inventories.items()}
         try:
-            anonymous = cleanup_volumes.capture(client, record, _external_resources(record, "volumes"))
+            anonymous = cleanup_volumes.capture(client, id, owned.docker_host, external_volumes)
         except (ValueError, OSError) as error:
             return Destroyed(
                 id=id,
@@ -122,25 +166,33 @@ def _destroy_owned(id: str) -> Destroyed:
     )
     state_removed = False
     if outcome == "removed":
-        state.remember_cleanup(
-            record, Destroyed(id=id, removed=removed, outcome="removed", remaining=remaining, state_removed=False)
-        )
+        observed = Destroyed(id=id, removed=removed, outcome="removed", remaining=remaining, state_removed=False)
+        if owned.record is None:
+            state.remember_unreadable_cleanup(id, owned.docker_host, observed)
+        else:
+            state.remember_cleanup(owned.record, observed)
         state.remove(id)
-        state_removed = not record.state_path.exists()
+        state_removed = not path.exists()
         if not state_removed:
             outcome = "residue"
-            try:
-                state.write(record)
-            except OSError as error:
+            if owned.record is None:
                 errors["state"] = (
-                    f"Could not remove {record.state_path} or restore its record: {error}. "
-                    "Docker resources were observed absent; inspect and remove the remaining state directory manually."
+                    f"Could not remove {path}; its unreadable record was not rewritten. Docker resources were "
+                    "observed absent; inspect and remove the remaining state directory manually."
                 )
             else:
-                errors["state"] = (
-                    f"Could not remove {record.state_path}. Its record was restored. Check directory permissions "
-                    f"and retry `digital-twin-universe destroy --id {id}`."
-                )
+                try:
+                    state.write(owned.record)
+                except OSError as error:
+                    errors["state"] = (
+                        f"Could not remove {path} or restore its record: {error}. Docker resources were observed "
+                        "absent; inspect and remove the remaining state directory manually."
+                    )
+                else:
+                    errors["state"] = (
+                        f"Could not remove {path}. Its record was restored. Check directory permissions "
+                        f"and retry `digital-twin-universe destroy --id {id}`."
+                    )
     return Destroyed(
         id=id,
         removed=removed,
@@ -167,8 +219,8 @@ def _inventories(
     }
 
 
-def _external_resources(record: state.UniverseRecord, kind: Literal["networks", "volumes"]) -> set[str]:
-    path = record.state_path / state.LIFECYCLE_FILE
+def _external_resources(state_path: Path, kind: Literal["networks", "volumes"]) -> set[str]:
+    path = state_path / state.LIFECYCLE_FILE
     if not path.is_file():
         return set()
     config = yaml.safe_load(path.read_text()) or {}

@@ -26,8 +26,6 @@ uv add "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-
 uvx --from "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.6.13" digital-twin-universe --help
 ```
 
-Verify with `digital-twin-universe manifest`, which needs no credentials.
-
 ## Use it
 
 Run `digital-twin-universe --help`. It prints the tool's skill: when to use it, every capability,
@@ -47,5 +45,8 @@ git ls-remote --tags --refs --sort=-v:refname https://github.com/microsoft/ampli
 
 If it is newer than `digital-twin-universe --version`, run the install command again with that tag and the extras
 `uv tool list --show-extras` reports. For a library, run `uv add` again with the new tag.
+A release can break code that imports `digital_twin_universe.lib` or reads the CLI's output, such as a project or a script,
+so do not move such a pin blindly: the `Breaking:` entries in the
+[changelog](https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe/blob/main/CHANGELOG.md) say what changed.
 Update the skill with `npx skills add microsoft/amplifier-smart-tool-digital-twin-universe#<tag>`, adding `-g` for global installs.
 Do not try to get around restrictions or operate against the user's preferences to update tools (or skills).

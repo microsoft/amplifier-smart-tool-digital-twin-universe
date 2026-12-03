@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,7 +13,7 @@ from python_on_whales.exceptions import DockerException, NoSuchNetwork, NoSuchVo
 from digital_twin_universe import lib
 from digital_twin_universe.capabilities.universe import cleanup_volumes, destroy, runtime, state
 from digital_twin_universe.capabilities.universe.compose import PROJECT_LABEL
-from digital_twin_universe.schemas import BackendConfig
+from digital_twin_universe.schemas import BackendConfig, DigitalTwinUniverseError
 
 
 class Resources:
@@ -71,6 +72,12 @@ class Harness:
             image=SimpleNamespace(inspect=lambda id: SimpleNamespace(config=SimpleNamespace(volumes={"/data": {}}))),
         )
         monkeypatch.setattr(destroy, "compose_client", lambda id: self.client)
+        self.unrecorded_clients: list[dict[str, Any]] = []
+        monkeypatch.setattr(destroy, "DockerClient", self.unrecorded_client)
+
+    def unrecorded_client(self, **kwargs: Any) -> SimpleNamespace:
+        self.unrecorded_clients.append(kwargs)
+        return self.client
 
     def list_containers(self, all: bool, filters: list[tuple[str, str]]) -> list[SimpleNamespace]:
         kind, value = filters[0]
@@ -312,3 +319,170 @@ def test_failed_provenance_write_prevents_container_removal(harness: Harness, mo
     assert harness.down_calls == 0
     assert harness.containers
     assert harness.volumes.removed == []
+
+
+def _damage(harness: Harness, text: str) -> bytes:
+    path = harness.record.state_path / state.RECORD_FILE
+    path.write_text(text)
+    return path.read_bytes()
+
+
+def _fails_validation(harness: Harness) -> bytes:
+    data = json.loads((harness.record.state_path / state.RECORD_FILE).read_text())
+    return _damage(harness, json.dumps({**data, "phase": "exploding"}))
+
+
+def _endpoint(harness: Harness, host: str | None) -> BackendConfig:
+    return harness.config.model_copy(update={"docker_host": host})
+
+
+def _assert_unchanged(path: Path, damaged: bytes) -> None:
+    assert path.read_bytes() == damaged
+
+
+def _untouched(harness: Harness, damaged: bytes) -> None:
+    assert harness.down_calls == 0
+    assert harness.unrecorded_clients == []
+    assert harness.volumes.removed == []
+    assert harness.networks.removed == []
+    assert (harness.record.state_path / state.RECORD_FILE).read_bytes() == damaged
+    assert not (harness.record.state_path / cleanup_volumes.RECEIPT_FILE).exists()
+
+
+def test_unreadable_record_is_destroyed_on_the_endpoint_it_still_names_without_being_rewritten(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.volume("owned-data")
+    harness.network("owned-custom")
+    anonymous, _ = harness.anonymous()
+    damaged = _fails_validation(harness)
+    config = _endpoint(harness, None)
+    record_path = harness.record.state_path / state.RECORD_FILE
+    written: list[Path] = []
+    atomic = state.atomic_text
+
+    def watch(path: Path, text: str) -> None:
+        written.append(path)
+        atomic(path, text)
+
+    monkeypatch.setattr(state, "atomic_text", watch)
+    harness.after_down = lambda: _assert_unchanged(record_path, damaged)
+    [entry] = lib.list_universes(config).unreadable
+    assert f"digital-twin-universe destroy --id {harness.id}" in entry.remedy
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.status(harness.id, config)
+    assert raised.value.code == "state-unreadable"
+
+    result = lib.destroy(harness.id, config)
+
+    assert result.complete
+    assert set(result.removed) == {"owned-twin", "owned-data", "owned-custom", anonymous.name}
+    assert [client["host"] for client in harness.unrecorded_clients] == [harness.config.docker_host]
+    assert harness.unrecorded_clients[0]["compose_project_name"] == harness.id
+    assert record_path not in written
+    assert not harness.record.state_path.exists()
+    listed = lib.list_universes(config)
+    assert (listed.universes, listed.unreadable) == ([], [])
+    assert lib.destroy(harness.id, config).complete
+    assert harness.down_calls == 1
+    with pytest.raises(DigitalTwinUniverseError) as repeated:
+        lib.destroy(harness.id, _endpoint(harness, "unix:///peer.sock"))
+    assert repeated.value.code == "docker-endpoint-mismatch"
+
+
+def test_record_that_is_not_json_needs_an_explicit_endpoint(harness: Harness) -> None:
+    harness.volume("owned-data")
+    damaged = _damage(harness, '{"partial":')
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.destroy(harness.id, _endpoint(harness, None))
+
+    assert raised.value.code == "docker-endpoint-required"
+    assert raised.value.universe_id == harness.id
+    assert "--docker-host URI" in raised.value.remedy
+    assert "launched against" in raised.value.remedy
+    _untouched(harness, damaged)
+    assert lib.recorded_ids(harness.config) == [harness.id]
+
+
+def test_record_that_is_not_json_is_destroyed_on_the_explicit_endpoint(harness: Harness) -> None:
+    harness.volume("owned-data")
+    _damage(harness, '{"partial":')
+
+    result = lib.destroy(harness.id, _endpoint(harness, "unix:///original.sock"))
+
+    assert result.complete
+    assert result.removed == ["owned-data"]
+    assert [client["host"] for client in harness.unrecorded_clients] == ["unix:///original.sock"]
+    assert not harness.record.state_path.exists()
+
+
+def test_explicit_endpoint_that_differs_from_the_unreadable_record_is_refused(harness: Harness) -> None:
+    harness.volume("owned-data")
+    damaged = _fails_validation(harness)
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.destroy(harness.id, _endpoint(harness, "unix:///peer.sock"))
+
+    assert raised.value.code == "docker-endpoint-mismatch"
+    _untouched(harness, damaged)
+
+
+def test_identity_mismatch_removes_only_the_directory_project_on_the_explicit_endpoint(harness: Harness) -> None:
+    other = harness.record.model_copy(update={"id": "dtu-cleanup-other"})
+    damaged = _damage(harness, other.model_dump_json())
+    harness.volume("owned-data")
+    harness.volume("other-data", owner=other.id)
+    harness.network("other-network", owner=other.id)
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.destroy(harness.id, _endpoint(harness, None))
+    assert raised.value.code == "docker-endpoint-required"
+    _untouched(harness, damaged)
+
+    result = lib.destroy(harness.id, _endpoint(harness, "unix:///original.sock"))
+
+    assert result.complete
+    assert result.removed == ["owned-data"]
+    assert set(harness.volumes.resources) == {"other-data"}
+    assert set(harness.networks.resources) == {"other-network"}
+    assert not harness.record.state_path.exists()
+
+
+def test_residue_keeps_the_unreadable_record_and_its_state(harness: Harness) -> None:
+    harness.volume("owned-data")
+    harness.volumes.fail_remove = True
+    damaged = _fails_validation(harness)
+
+    result = lib.destroy(harness.id, _endpoint(harness, None))
+
+    assert not result.complete
+    assert result.outcome == "residue"
+    assert result.remaining["volumes"] == ["owned-data"]
+    assert (harness.record.state_path / state.RECORD_FILE).read_bytes() == damaged
+    assert [entry.id for entry in lib.list_universes(harness.config).unreadable] == [harness.id]
+
+
+def test_state_that_cannot_be_removed_is_reported_without_rewriting_the_record(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    damaged = _fails_validation(harness)
+    monkeypatch.setattr(state, "remove", lambda id: None)
+
+    result = lib.destroy(harness.id, _endpoint(harness, None))
+
+    assert result.outcome == "residue"
+    assert not result.state_removed
+    assert "not rewritten" in result.errors["state"]
+    assert (harness.record.state_path / state.RECORD_FILE).read_bytes() == damaged
+
+
+def test_state_directory_without_a_record_is_not_found(harness: Harness) -> None:
+    (harness.record.state_path / state.RECORD_FILE).unlink()
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.destroy(harness.id, harness.config)
+
+    assert raised.value.code == "universe-not-found"
+    assert harness.down_calls == 0
+    assert harness.record.state_path.is_dir()

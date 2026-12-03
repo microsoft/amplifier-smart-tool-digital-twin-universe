@@ -44,7 +44,7 @@ async def test_serve_picks_a_free_port_and_serves_the_mcp_server_on_it(state_roo
         listed = await client.call_tool("list_universes", {})
 
     assert {tool.name for tool in tools.tools} == MCP_TOOLS
-    assert listed.structured_content == {"result": []}
+    assert listed.structured_content == {"universes": [], "unreadable": []}
 
 
 def test_the_host_page_names_its_sandbox_on_another_origin_that_names_it_back(state_root: Path) -> None:
@@ -85,7 +85,7 @@ def test_mcp_answers_browser_hosts_on_this_machine_and_refuses_other_origins(sta
 
 
 def test_pages_serve_the_host_page_and_assets_serve_themselves(tmp_path: Path) -> None:
-    client = TestClient(server.create_app(4321, static_dir=_static(tmp_path)))
+    client = TestClient(server.create_app(lib.mcp_server(), 4321, static_dir=_static(tmp_path)))
 
     assert client.get("/").text == '<meta content="4321">'
     assert client.get("/some/deep/route").text == '<meta content="4321">'
@@ -106,7 +106,7 @@ def test_the_sandbox_serves_only_its_page_and_the_assets(tmp_path: Path) -> None
 
 def test_neither_app_publishes_api_docs(tmp_path: Path) -> None:
     static = _static(tmp_path)
-    host = TestClient(server.create_app(4321, static_dir=static))
+    host = TestClient(server.create_app(lib.mcp_server(), 4321, static_dir=static))
     sandbox = TestClient(server.create_sandbox_app(1234, static))
 
     for path in ("/docs", "/redoc", "/openapi.json"):
@@ -115,7 +115,7 @@ def test_neither_app_publishes_api_docs(tmp_path: Path) -> None:
 
 
 def test_an_uncompiled_dashboard_says_how_to_build_it(tmp_path: Path) -> None:
-    host = TestClient(server.create_app(1, static_dir=tmp_path)).get("/")
+    host = TestClient(server.create_app(lib.mcp_server(), 1, static_dir=tmp_path)).get("/")
     sandbox = TestClient(server.create_sandbox_app(1, tmp_path)).get("/sandbox.html")
 
     for response in (host, sandbox):
@@ -160,8 +160,9 @@ async def test_mcp_over_http_lists_and_destroys_a_real_universe(tmp_path: Path, 
             lib.destroy(universe.id)
 
     assert listed.structured_content is not None
-    [entry] = listed.structured_content["result"]
+    [entry] = listed.structured_content["universes"]
     assert (entry["id"], entry["state"]) == (universe.id, "running")
     assert destroyed.structured_content is not None
     assert f"{universe.id}-box-1" in destroyed.structured_content["removed"]
-    assert lib.list_universes() == []
+    assert destroyed.structured_content["complete"] is True
+    assert lib.list_universes().universes == []
