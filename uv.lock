@@ -156,16 +156,16 @@ wheels = [
 
 [[package]]
 name = "amplifier-agent"
-version = "0.31.0"
-source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fpython#60804058f0fd82eb70965dd38ad001a95c9397fe" }
+version = "0.31.1"
+source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fpython#f7d466c479a9c651f6155c41130ca9ecbc266819" }
 dependencies = [
     { name = "amplifier-agent-engine" },
 ]
 
 [[package]]
 name = "amplifier-agent-engine"
-version = "0.31.0"
-source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fengine#60804058f0fd82eb70965dd38ad001a95c9397fe" }
+version = "0.31.1"
+source = { git = "https://github.com/microsoft/amplifier-agent?subdirectory=packages%2Fengine#f7d466c479a9c651f6155c41130ca9ecbc266819" }
 dependencies = [
     { name = "amplifier-core" },
     { name = "amplifier-foundation" },
@@ -192,6 +192,7 @@ dependencies = [
     { name = "amplifier-module-tool-web" },
     { name = "certifi" },
     { name = "jsonschema" },
+    { name = "pillow" },
 ]
 
 [[package]]
@@ -903,7 +904,7 @@ wheels = [
 
 [[package]]
 name = "digital-twin-universe"
-version = "0.7.0"
+version = "0.7.1"
 source = { editable = "." }
 default-groups = "all"
 dependencies = [
