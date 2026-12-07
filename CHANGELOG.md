@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.7.1 (2026-12-07)
+
+- Updated Amplifier Agent to 0.31.1.
+
 ## 0.7.0 (2026-12-03)
 
 - Breaking: `list_universes` returns a `UniverseList` with `universes` and `unreadable`, the universes whose record it cannot read. `list` prints it as a JSON object instead of an array, and the MCP tools `list_universes` and `open_dashboard` return the same object.
