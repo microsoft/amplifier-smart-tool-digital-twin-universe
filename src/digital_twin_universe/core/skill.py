@@ -207,7 +207,7 @@ def _capability_skill(name: str) -> str:
     body_path, *resources = _installed((entry.skill, *entry.resources))
     kind = "Model-backed." if entry.model_backed else "Deterministic."
     template = (skill_directory() / body_path).read_text(encoding="utf-8")
-    body = [kind, "", ENVIRONMENT.render(template, **SKILL_VARIABLES).strip()]
+    body = [kind, "", ENVIRONMENT.render(template, SKILL_VARIABLES).strip()]
     return _document(
         f"{tool} {entry.name}", [f"Part of `{tool}`; `{tool} --help` is the tool's skill."], body, resources
     )

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.2 (2026-12-08)
+
+- Requires `python-liquid` 3.x instead of 2.x.
+- Updated Amplifier Agent to 0.31.2.
+- Updated dependencies and agent SDKs.
+
 ## 0.7.1 (2026-12-07)
 
 - Updated Amplifier Agent to 0.31.1.

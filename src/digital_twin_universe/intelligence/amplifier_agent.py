@@ -97,7 +97,7 @@ class AmplifierAgentIntelligence:
             tools.append(
                 Tool(
                     name=SUBMIT_TOOL,
-                    description=render(SUBMIT_DESCRIPTION, schema=json.dumps(schema, indent=2)),
+                    description=render(SUBMIT_DESCRIPTION, {"schema": json.dumps(schema, indent=2)}),
                     input_schema=PERMISSIVE_SCHEMA,
                     handler=capture,
                 )
