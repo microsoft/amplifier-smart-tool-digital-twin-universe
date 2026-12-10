@@ -285,9 +285,10 @@ for explicitly requested new work. Without one, each call allocates a new random
 Validates before starting Docker resources, records the owner, renders the overlay, then brings the stack up
 in the order it needs: the `git` and `gateway` services first when the profile calls for them, then the certificate
 authority is taken out to the host, then everything else, building with the gateway reachable.
-[Gateway trust](03-profile.md#what-launch-adds) combines configured public host CA certificates with
-public/system and gateway roots for the shared build context and runtime mount; explicit profile trust settings
-take precedence over runtime defaults. Invalid configured host certificates raise `ca-trust-invalid`. Repository
+The gateway, builds, and running services share one [CA bundle](03-profile.md#what-launch-adds): certifi's
+public roots, the CA files named in `x-dtu.ca` and `DIGITAL_TWIN_UNIVERSE_CA`, and the gateway's authority.
+Without a gateway, services get the bundle only when a CA file is named, and no proxy. A bad CA file is the
+validation error `ca-trust-invalid`, so nothing is recorded or started. Repository
 readiness waits for all repositories and refs to finish publishing. Returns after Compose's health checks.
 That is `docker compose -p <id> -f <profile> -f <overlay> up --build --wait`, once per pass; Compose's progress is passed through to stderr.
 With the gateway present and Buildx installed, the images are built first with `docker buildx bake --allow=network.host`, since Compose cannot grant a build the host network, and the last pass is `up --no-build --wait`; Bake's progress goes to stderr too.

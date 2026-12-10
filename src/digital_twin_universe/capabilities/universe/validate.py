@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from digital_twin_universe.capabilities.universe import profile as profile_module
+from digital_twin_universe.capabilities.universe import trust
 from digital_twin_universe.capabilities.universe.overlay import RESERVED_SERVICES
 from digital_twin_universe.capabilities.universe.profile import ALL_PROFILES, X_DTU, Profile, XDtu
 from digital_twin_universe.schemas import DigitalTwinUniverseError, Finding, ProfileReport
@@ -73,6 +74,7 @@ def _validated(path: Path, config: dict[str, Any]) -> Validation:
         errors += _urls(twin, services[twin], x_dtu)
     if x_dtu.needs_gateway:
         errors += _isolation(services)
+    errors += _ca(path, x_dtu)
     warnings = _realism(twin, services[twin]) if twin in services else []
     warnings += _url_hosts(x_dtu)
     report = ProfileReport(
@@ -267,6 +269,23 @@ def _isolation(services: dict[str, Any]) -> list[Finding]:
         networks = list(service.get("networks") or {})
         if networks and networks != [DEFAULT_NETWORK]:
             findings.append(_bypass(name, "networks"))
+    return findings
+
+
+def _ca(path: Path, x_dtu: XDtu) -> list[Finding]:
+    """Each extra CA file the universe would mount, loaded now so a bad one stops `launch` before it records anything.
+
+    The CA bundle is mounted whenever a profile or the host names one, with a gateway or without, so this runs for
+    every profile; one that names no file has nothing to check.
+    """
+    findings: list[Finding] = []
+    for source in trust.sources(path, x_dtu):
+        try:
+            trust.load(source)
+        except DigitalTwinUniverseError as error:
+            findings.append(
+                Finding(code="ca-trust-invalid", location=source.location, message=error.message, remedy=error.remedy)
+            )
     return findings
 
 

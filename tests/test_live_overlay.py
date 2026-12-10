@@ -381,8 +381,9 @@ def test_allow_refuses_everything_else_and_says_so_in_the_gateway_logs(
 
 
 def test_a_profile_that_asks_for_nothing_renders_no_gateway_and_no_proxy_environment(
-    profile_directory: Path, launch_universe: Launch
+    profile_directory: Path, launch_universe: Launch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("DIGITAL_TWIN_UNIVERSE_CA", raising=False)
     profile = _profile(profile_directory, PLAIN)
 
     universe = launch_universe(profile)
@@ -490,11 +491,39 @@ def test_configured_ca_is_trusted_during_build_and_runtime_without_trusting_othe
     launch_universe: Launch,
     served_repository: Path,
     tls_upstreams: Upstreams,
+) -> None:
+    """The profile names the CA in `x-dtu.ca`, relative to itself, and a client trusts it and nothing more."""
+    address, port, _, cert = tls_upstreams
+    shutil.copyfile(cert, profile_directory / "upstream-ca.pem")
+    compose = SERVED.format(repository=served_repository, url=SERVED_URL).replace(
+        "  twin_machine: box\n", "  twin_machine: box\n  ca: [./upstream-ca.pem]\n"
+    )
+    profile = _profile(profile_directory, compose, _trusting_build(address, port))
+    universe = launch_universe(profile)
+    _assert_trusts_only_the_configured_ca(universe, tls_upstreams)
+    assert _clone(universe, into="gateway-still-trusted") == MARKER
+
+
+def test_without_a_gateway_a_host_named_ca_is_trusted_during_build_and_runtime_with_no_proxy(
+    profile_directory: Path,
+    launch_universe: Launch,
+    tls_upstreams: Upstreams,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    address, port, other_port, cert = tls_upstreams
-    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-    dockerfile = (
+    """`DIGITAL_TWIN_UNIVERSE_CA` alone mounts the CA bundle in a universe that has no gateway."""
+    address, port, _, cert = tls_upstreams
+    monkeypatch.setenv("DIGITAL_TWIN_UNIVERSE_CA", str(cert))
+    universe = launch_universe(_profile(profile_directory, PLAIN, _trusting_build(address, port)))
+    _assert_trusts_only_the_configured_ca(universe, tls_upstreams)
+    assert "gateway" not in {service.name for service in lib.status(universe.id).services}
+    environment = lib.execute(universe.id, "env")
+    assert "SSL_CERT_FILE=/etc/dtu/ca.crt" in environment.stdout
+    assert "PROXY" not in environment.stdout
+
+
+def _trusting_build(address: str, port: int) -> str:
+    """The twin's Dockerfile, trusting the universe's CA bundle and reaching the upstream during the build."""
+    return (
         TWIN_DOCKERFILE
         + "USER root\n"
         + "COPY --from=dtu-ca ca.crt /usr/local/share/ca-certificates/digital-twin-universe.crt\n"
@@ -502,8 +531,11 @@ def test_configured_ca_is_trusted_during_build_and_runtime_without_trusting_othe
         + f"RUN curl --max-time 20 --fail --silent --show-error https://{address}:{port} > /home/user/build-https\n"
         + "USER user\n"
     )
-    profile = _profile(profile_directory, SERVED.format(repository=served_repository, url=SERVED_URL), dockerfile)
-    universe = launch_universe(profile)
+
+
+def _assert_trusts_only_the_configured_ca(universe: Universe, upstreams: Upstreams) -> None:
+    """The build and two runtime clients reach the upstream the configured CA signed, and refuse the other."""
+    address, port, other_port, _ = upstreams
     build = lib.execute(universe.id, "cat /home/user/build-https")
     assert build.exit_code == 0, build.stderr
     assert build.stdout.strip() == "configured-ca-verified"
@@ -517,7 +549,6 @@ def test_configured_ca_is_trusted_during_build_and_runtime_without_trusting_othe
     refused = lib.execute(universe.id, f"curl --max-time 20 --silent --show-error https://{address}:{other_port}")
     assert refused.exit_code == 60, refused.stderr
     assert "certificate" in refused.stderr.lower()
-    assert _clone(universe, into="gateway-still-trusted") == MARKER
 
 
 def test_gateway_verifies_a_configured_ca_when_filtering_https(
@@ -526,8 +557,9 @@ def test_gateway_verifies_a_configured_ca_when_filtering_https(
     tls_upstreams: Upstreams,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The host names the CA in `DIGITAL_TWIN_UNIVERSE_CA`, and the gateway verifies the upstream with it."""
     address, port, _, cert = tls_upstreams
-    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    monkeypatch.setenv("DIGITAL_TWIN_UNIVERSE_CA", str(cert))
     profile = _profile(
         profile_directory,
         f"name: configured-gateway\nx-dtu:\n  twin_machine: box\n  allow: [{address}]\n" + TWIN,

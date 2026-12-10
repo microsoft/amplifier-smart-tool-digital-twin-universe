@@ -31,7 +31,8 @@ The gateway mints a certificate authority the first time it starts.
 The tool owns getting that CA trusted in every image where code runs: it is mounted into every service, installed into the system store at start, and named in the environment variables that git, pip, uv, curl, requests, and Node each consult. 
 Trust is a property of the universe, not something each client configures.
 
-A profile with no rewrites and no allowlist renders no gateway, no CA, and no proxy environment. 
+A profile with no rewrites and no allowlist renders no gateway and no proxy environment. 
+It mounts a CA bundle only when the profile or the host names extra CA files, such as the root of a network that inspects TLS. 
 The twin sits on one ordinary network with direct internet access, and published repositories are reachable at Gitea's own address.
 
 The default Compose network separates project services. DTU does not change host DNS or trust stores. Profiles remain trusted Compose configuration: host mounts, privileged containers, and builds can affect or access the host. Universe state and bounded repository snapshots are written under DTU's state directory.
@@ -54,7 +55,7 @@ Compose already runs multi-service stacks, so the value is in what an agent woul
 - A place to look. Profiles live at `.agents/digital-twin-universe/<profile-name>/` in a project, so an agent finds them, and `launch --profile <profile-name>` resolves there. Any Compose file or Dockerfile elsewhere, such as an evaluation task's environment, launches by path, and adapts fully by adding an `x-dtu` block.
 - Identity. Every universe has an id; `list`, `status`, `exec`, `file-push`, `file-pull`, and `destroy` take it. No project names, file paths, or service names to remember, and the twin is always the target.
 - Failures that name the fix. Every command says what went wrong and what to do about it, in the same terms on every OS. Compose reports for a person reading a terminal; an agent needs the cause and the remedy stated.
-- Checked before it runs. `validate-profile` checks Compose syntax, twin selection, conflicting proxy configuration, and served repository paths. Its success is not a sandbox verdict. Warnings point out where a profile is less realistic than it means to be.
+- Checked before it runs. `validate-profile` checks Compose syntax, twin selection, conflicting proxy configuration, served repository paths, and extra CA files. Its success is not a sandbox verdict. Warnings point out where a profile is less realistic than it means to be.
 - Ready means ready. `launch` waits on every healthcheck and reports the URLs the host can open, so a following `exec` never races the stack.
 - Prerequisites owned. `check` says whether Docker is usable and `install` offers to make it so, on each platform.
 - Help when it breaks. `create-profile` writes a profile from a description, and `doctor` reads the universe's logs and state to name what is wrong.
@@ -81,7 +82,7 @@ Constraints this sets:
 - Docker runs universes; publishing repositories additionally needs local Git and safe no-follow file reads, currently on Linux, WSL, and macOS. `check` reports Docker availability. `install` reads official docs to plan Docker setup and only applies with explicit consent (`--yes`). Source archive export itself needs no Docker.
 - One interface on every OS where a capability is supported. Flags and JSON retain the same meaning; capabilities that require unavailable host safety primitives return a named unsupported error before their effects.
 - From zero to a running universe in one command after Docker is present: `launch --profile <profile-name>`, resolving under `.agents/digital-twin-universe/`, or `launch --profile path/to/compose.yaml`.
-- The profile is a Compose file. The twin, its dependencies, ports, environment, and healthchecks are ordinary Compose services, so nothing is lost in translation and anyone who knows Compose can write one. What Compose cannot say, which service is the twin, which local repositories to publish, and what the gateway rewrites or allows, lives in an `x-dtu` block that plain `docker compose` ignores. The tool renders an overlay file beside it, with Gitea, the gateway, and the trust plumbing, and runs both together.
+- The profile is a Compose file. The twin, its dependencies, ports, environment, and healthchecks are ordinary Compose services, so nothing is lost in translation and anyone who knows Compose can write one. What Compose cannot say, which service is the twin, which local repositories to publish, what the gateway rewrites or allows, and which extra CAs to trust, lives in an `x-dtu` block that plain `docker compose` ignores. The tool renders an overlay file beside it, with Gitea, the gateway, and the trust plumbing, and runs both together.
 - Windows containers remain a target for software that needs Windows itself, not a requirement or a claim of current qualification for the Linux-oriented twin operations.
 - A dashboard, in the style of [mybench-smart-tool](https://github.com/DavidKoleczek/mybench-smart-tool), shows every universe on the machine, what it exposes, and its logs, and lets a person open, shell into, or destroy one without remembering ids.
 - The same command set as the Digital Twin Universe smart tool, so agents and skills written against it need only relearn the profile. Deterministic commands run with no model provider configured:

@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-## 0.7.3 (2026-12-10)
+## 0.8.0 (2026-12-10)
 
-- Preserve configured public CA certificates alongside public/system and gateway trust for gateway HTTPS, builds, and runtime clients.
-- Keep explicit profile CA settings and report unreadable or malformed host CA configuration as `ca-trust-invalid`.
+- A universe can trust extra CAs, such as the root of a network that inspects TLS. List PEM files in the new profile field `x-dtu.ca`, or name them on the host in `DIGITAL_TWIN_UNIVERSE_CA`, separated by `:` (`;` on Windows). The gateway, builds through the `dtu-ca` context, and running services trust them along with the public roots. Host trust stores and host CA variables such as `SSL_CERT_FILE` are not read.
+- A profile without a gateway gets the CA bundle, and no proxy, when a CA file is named.
+- A service that sets a CA variable, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS` in its own `environment` keeps its value.
+- `validate-profile` reports a missing or malformed CA file as `ca-trust-invalid` and says what is wrong, so `launch` refuses it before starting anything.
 
 ## 0.7.2 (2026-12-08)
 

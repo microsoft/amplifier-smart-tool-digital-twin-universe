@@ -66,6 +66,8 @@ Error codes:
 - `url-port-unpublished`: an `x-dtu.urls` port is not a TCP port the twin publishes.
 - `routes-around-gateway`: with rewrites, `allow`, or a repository `url` present, a service sets
   `network_mode`, `dns`, `extra_hosts`, or a network other than `default`.
+- `ca-trust-invalid`: a file in `x-dtu.ca` or `DIGITAL_TWIN_UNIVERSE_CA` is missing, unreadable, or not
+  well-formed PEM certificates. The message says which.
 
 Warning codes, all about the twin except the last:
 

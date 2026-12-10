@@ -54,6 +54,7 @@ class XDtu(BaseModel):
     repositories: list[Repository] = Field(default_factory=list)
     rewrites: list[Rewrite] = Field(default_factory=list)
     allow: list[str] = Field(default_factory=list)
+    ca: list[str] = Field(default_factory=list)
 
     @property
     def serves_repositories(self) -> bool:

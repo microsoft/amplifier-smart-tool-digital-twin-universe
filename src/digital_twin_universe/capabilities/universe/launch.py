@@ -179,6 +179,7 @@ def _launch_owned(record: UniverseRecord, loaded: Profile, timeout_seconds: int)
             evidence = LaunchEvidence(record, client)
             if rendered.bootstrap:
                 _up(client, record, timeout_seconds, services=rendered.bootstrap, evidence=evidence)
+            if rendered.has_gateway:
                 overlay.export_ca(record, rendered)
             buildx = _buildx_version(client) if rendered.gateway_builds else None
             if buildx is not None:

@@ -191,33 +191,34 @@ This filters traffic sent through the configured HTTP proxy. It does not enforce
 can ignore the proxy, and builds use host networking. An empty list means no proxy filtering. Treat profiles
 as trusted Compose inputs; validation does not make privileged services or host mounts safe for untrusted code.
 
+### `ca`
+
+Optional. PEM files of CA certificates the universe trusts in addition to certifi's public roots, relative to the profile. Use it on a network that inspects TLS, or for a simulated HTTPS service with a private certificate, such as an `https://` rewrite target:
+
+```yaml
+ca:
+  - ./certs/internal-root.pem
+  - ${CORP_CA_BUNDLE:-}
+```
+
+An empty entry adds nothing, so a `${NAME:-}` entry applies only on hosts that set `NAME`. To trust a CA in every universe on a host without changing profiles, set `DIGITAL_TWIN_UNIVERSE_CA` to one or more PEM files, separated by `:` (`;` on Windows).
+
+`validate-profile` checks the files from both, and `launch` adds them to the CA bundle described in [What `launch` adds](#what-launch-adds). Only their certificates are copied, never keys or other content.
+
 ## What `launch` adds
 
 The overlay, rendered into the universe's state directory and run as a second `-f` file, never edits the profile:
 
 - A `git` service when `repositories` is set: Gitea, at `http://git:3000/dtu/<name>`. The host exports a private bare snapshot, which is mounted read-only and pushed into Gitea. The original checkout is never mounted or changed. `overlay/repositories/<name>.snapshot.json` records the source HEAD/branch and exact snapshot tree/commit. Detected concurrent edits fail instead of silently retrying.
 - A `gateway` service when any `repositories[].url`, `rewrites`, or `allow` is set. It handles configured proxy traffic. It terminates TLS for the hosts it rewrites, with a certificate authority it mints on first start, and tunnels other hosts with their real certificates. With `allow`, every proxied host is terminated so the gateway can refuse requests.
-- On every service when the gateway is present: the authority mounted at `/etc/dtu/ca.crt` and named in `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `PIP_CERT`, and `CURL_CA_BUNDLE`, with `UV_NATIVE_TLS=true` so uv uses it and `NODE_USE_ENV_PROXY=1` so Node uses the proxy at all; the gateway in `HTTP_PROXY` and `HTTPS_PROXY` with `NO_PROXY=localhost,127.0.0.1,::1,git,gateway`; `UV_NO_GITHUB_FAST_PATH=true` when a `github.com` URL is rewritten; and `depends_on` on what the universe provides.
-- On every service that builds: the proxy as `build.args`, which BuildKit passes to `RUN` without being asked, and the authority as the `dtu-ca` build context, which a Dockerfile has to copy from. See below. A service that names no `image` is given `<id>-<service>`, the name Compose would choose, so the image `launch` builds is the one Compose runs.
+- On every service when the gateway is present or a CA file is named in [`ca`](#ca) or `DIGITAL_TWIN_UNIVERSE_CA`: the CA bundle mounted at `/etc/dtu/ca.crt` and named in `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `PIP_CERT`, and `CURL_CA_BUNDLE`, with `UV_NATIVE_TLS=true` so uv uses it.
+- On every service when the gateway is present: `NODE_USE_ENV_PROXY=1` so Node uses the proxy at all; the gateway in `HTTP_PROXY` and `HTTPS_PROXY` with `NO_PROXY=localhost,127.0.0.1,::1,git,gateway`; `UV_NO_GITHUB_FAST_PATH=true` when a `github.com` URL is rewritten; and `depends_on` on what the universe provides.
+- On every service that builds: the CA bundle, when it is mounted, as the `dtu-ca` build context, which a Dockerfile has to copy from. See below. With the gateway, also the proxy as `build.args`, which BuildKit passes to `RUN` without being asked, and for a service that names no `image`, the name `<id>-<service>` that Compose would choose, so the image `launch` builds is the one Compose runs.
 - One network the whole universe shares.
 
-The mounted bundle contains certifi public roots, available host system roots, configured host CA certificates,
-and the universe's own authority. The gateway uses the same public trust to verify upstream HTTPS. A tunnelled
-host and a rewritten host both verify; TLS verification stays enabled.
+The CA bundle is certifi's public roots, the certificates from [`ca`](#ca) and `DIGITAL_TWIN_UNIVERSE_CA`, and, with the gateway, the universe's own authority. It includes the public roots because every variable that names a bundle replaces the trust store rather than adding to it. A tunnelled host and a rewritten host both verify, and the gateway verifies the hosts it terminates against the same bundle. Every client trusts every certificate in it. Host trust stores and host CA variables such as `SSL_CERT_FILE` are not read.
 
-Host `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `PIP_CERT`, and
-`CURL_CA_BUNDLE` files contribute PEM CA certificates additively. `SSL_CERT_DIR` contributes certificates from
-OpenSSL hashed directories, separated by the host's path separator. Empty settings add nothing. These host
-settings extend the shared DTU trust bundle; they are not a per-client restriction. Only certificates are
-exported, never private keys, comments, or other source-file content. Missing, unreadable, or malformed
-configured certificates fail launch with `ca-trust-invalid`, naming the setting to fix or unset.
-
-An explicit service `environment` value for any CA variable above, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS`
-takes precedence over DTU's runtime default for that variable, including empty/null values. Explicitly setting
-either uv alias suppresses both automatic uv trust settings. Paths there refer
-to the container, not host files to export. A profile choosing its own bundle must include any gateway and
-public trust its clients need. Build-time trust remains the Dockerfile's choice; DTU does not override its
-CA settings. Profiles without a gateway do not read host CA configuration or add trust settings.
+A service that sets one of these CA variables, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS` in its own `environment`, even to an empty value, keeps its value. Setting either uv variable stops `launch` from setting both. Paths there are paths in the container. A service that names its own bundle includes the public roots and the universe's authority itself if its clients need them. `launch` sets no CA variables for builds; the Dockerfile chooses.
 
 Chromium and Chrome on Linux read neither these variables nor the system store, only their own NSS store, so a browser in a twin needs the authority handed to it. `examples/web-tester` does it through agent-browser's `AGENT_BROWSER_CA_CERT`; a browser driven some other way imports `/etc/dtu/ca.crt` with `certutil`.
 
@@ -231,7 +232,7 @@ Prepare a smaller explicit checkout when these limits are exceeded. Selected sou
 
 Base images are smaller than a person's machine: `ubuntu:24.04` and the `-slim` images lack `ps`, `ss`, and `file`. Add `procps iproute2 file` to a twin you will inspect from inside. Files a `COPY` brings in are owned by root unless it has `--chown`, and a tool that installs under `~/.cargo/bin` or `~/.local/bin` needs that folder on `PATH` through `ENV`.
 
-The service names `git` and `gateway` are reserved. A profile with no `repositories[].url`, no `rewrites`, and no `allow` renders no gateway, no authority, and no proxy in anyone's environment.
+The service names `git` and `gateway` are reserved. A profile with no `repositories[].url`, no `rewrites`, and no `allow` renders no gateway and no proxy in anyone's environment, and mounts the CA bundle only when `ca` or `DIGITAL_TWIN_UNIVERSE_CA` names a file.
 
 ### Trusting the universe during a build
 
@@ -244,15 +245,15 @@ RUN update-ca-certificates
 
 Two lines, and only for a profile that installs during the build rather than at runtime. The authority is new for each universe, so every step after these lines is built again on every launch; put long installs that do not need it before them. Without them the universe still works everywhere else, since `launch` mounts the same file into the running container. `examples/served-repository` is a worked profile that does it.
 
-The same `dtu-ca` context includes configured host certificates; no second host-CA context or custom
-CA-copying profile is needed. `update-ca-certificates` adds it to the image's existing roots. Clients with a
-separate bundled store, such as uv, must select the resulting complete store as usual, for example:
+Both lines are Debian and Alpine shaped. An image whose certificates live elsewhere writes its own equivalent; the build context is called `dtu-ca` and the file in it is `ca.crt`.
+
+The context also holds the certificates from `ca` and `DIGITAL_TWIN_UNIVERSE_CA`, so the same two lines trust them. A client that does not read the system store by default, such as uv, is pointed at it:
 
 ```dockerfile
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt UV_SYSTEM_CERTS=true
 ```
 
-Both lines are Debian and Alpine shaped. An image whose certificates live elsewhere writes its own equivalent; the build context is called `dtu-ca` and the file in it is `ca.crt`.
+Without the gateway, the context exists only when a CA file is named. Without the context, `COPY --from=dtu-ca` is read as an image name and the build fails. A profile without the gateway that copies from `dtu-ca` therefore lists its CA in `ca` rather than relying on the host's `DIGITAL_TWIN_UNIVERSE_CA`.
 
 ## What `validate-profile` checks
 
@@ -267,8 +268,9 @@ Both lines are Debian and Alpine shaped. An image whose certificates live elsewh
 - A service sets `network_mode`, `networks`, `dns`, or `extra_hosts` while the gateway would be present, since each bypasses it.
 - The twin is gated behind a Compose `profiles:` entry that would leave it out.
 - Windows and Linux services in one file.
+- A file named in `ca` or `DIGITAL_TWIN_UNIVERSE_CA` is missing, unreadable, or not PEM certificates.
 
-The codes are `twin-missing`, `reserved-service-name`, `repository-not-git`, `repository-url-invalid`, `url-port-unpublished`, `routes-around-gateway`, `twin-excluded-by-compose-profile`, `mixed-platforms`, and `x-dtu-invalid`, plus `env-missing` and `profile-invalid` from Compose itself.
+The codes are `twin-missing`, `reserved-service-name`, `repository-not-git`, `repository-url-invalid`, `url-port-unpublished`, `routes-around-gateway`, `twin-excluded-by-compose-profile`, `mixed-platforms`, `ca-trust-invalid`, and `x-dtu-invalid`, plus `env-missing` and `profile-invalid` from Compose itself.
 
 Warnings, since each is legitimate sometimes but usually not what a realistic profile means:
 
