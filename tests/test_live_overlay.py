@@ -12,6 +12,7 @@ import socket
 import subprocess
 from typing import NamedTuple
 
+from ca_fakes import certificate, https_server
 from fakes import GIT, PROBE_FILES, create_repository
 import pytest
 
@@ -412,3 +413,75 @@ def test_two_universes_serving_the_same_repository_do_not_collide(served: Served
         assert _clone(second, into="repo-two") == BRANCH_MARKER
     finally:
         lib.destroy(second.id)
+
+
+def test_configured_ca_is_trusted_during_build_and_runtime_without_trusting_other_cas(
+    profile_directory: Path,
+    launch_universe: Launch,
+    served_repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    address = subprocess.run(
+        ["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    cert, key = certificate(tmp_path / "approved", address)
+    other, other_key = certificate(tmp_path / "untrusted")
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    with https_server(cert, key) as port, https_server(other, other_key) as other_port:
+        dockerfile = (
+            TWIN_DOCKERFILE
+            + "USER root\n"
+            + "COPY --from=dtu-ca ca.crt /usr/local/share/ca-certificates/digital-twin-universe.crt\n"
+            + "RUN update-ca-certificates\n"
+            + f"RUN curl --max-time 20 --fail --silent --show-error https://localhost:{port} > /home/user/build-https\n"
+            + "USER user\n"
+        )
+        profile = _profile(
+            profile_directory,
+            SERVED.format(repository=served_repository, url=SERVED_URL),
+            dockerfile,
+        )
+        universe = launch_universe(profile)
+        build = lib.execute(universe.id, "cat /home/user/build-https")
+        assert build.exit_code == 0, build.stderr
+        assert build.stdout.strip() == "configured-ca-verified"
+        for client in (
+            f"curl --max-time 20 --fail --silent --show-error https://{address}:{port}",
+            f"python3 -c 'import requests; print(requests.get(\"https://{address}:{port}\", timeout=20).text)'",
+        ):
+            result = lib.execute(universe.id, client)
+            assert result.exit_code == 0, result.stderr
+            assert result.stdout.strip() == "configured-ca-verified"
+        refused = lib.execute(universe.id, f"curl --max-time 20 --silent --show-error https://{address}:{other_port}")
+        assert refused.exit_code == 60, refused.stderr
+        assert "certificate" in refused.stderr.lower()
+        assert _clone(universe, into="gateway-still-trusted") == MARKER
+
+
+def test_gateway_verifies_a_configured_ca_when_filtering_https(
+    profile_directory: Path,
+    launch_universe: Launch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    address = subprocess.run(
+        ["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    cert, key = certificate(tmp_path / "approved", address)
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    with https_server(cert, key) as port:
+        profile = _profile(
+            profile_directory,
+            f"name: configured-gateway\nx-dtu:\n  twin_machine: box\n  allow: [{address}]\n" + TWIN,
+        )
+        universe = launch_universe(profile)
+        result = lib.execute(universe.id, f"curl --max-time 20 --fail --silent --show-error https://{address}:{port}")
+        assert result.exit_code == 0, result.stderr
+        assert result.stdout.strip() == "configured-ca-verified"

@@ -201,7 +201,22 @@ The overlay, rendered into the universe's state directory and run as a second `-
 - On every service that builds: the proxy as `build.args`, which BuildKit passes to `RUN` without being asked, and the authority as the `dtu-ca` build context, which a Dockerfile has to copy from. See below. A service that names no `image` is given `<id>-<service>`, the name Compose would choose, so the image `launch` builds is the one Compose runs.
 - One network the whole universe shares.
 
-The mounted authority is the public roots with the universe's own appended, because every variable that names a bundle replaces the trust store rather than adding to it. A tunnelled host and a rewritten host both verify.
+The mounted bundle contains certifi public roots, available host system roots, configured host CA certificates,
+and the universe's own authority. The gateway uses the same public trust to verify upstream HTTPS. A tunnelled
+host and a rewritten host both verify; TLS verification stays enabled.
+
+Host `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `PIP_CERT`, and
+`CURL_CA_BUNDLE` files contribute PEM CA certificates additively. `SSL_CERT_DIR` contributes certificates from
+OpenSSL hashed directories, separated by the host's path separator. Empty settings add nothing. These host
+settings extend the shared DTU trust bundle; they are not a per-client restriction. Only certificates are
+exported, never private keys, comments, or other source-file content. Missing, unreadable, or malformed
+configured certificates fail launch with `ca-trust-invalid`, naming the setting to fix or unset.
+
+An explicit service `environment` value for any CA variable above, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS`
+takes precedence over DTU's runtime default for that variable, including empty/null values. Paths there refer
+to the container, not host files to export. A profile choosing its own bundle must include any gateway and
+public trust its clients need. Build-time trust remains the Dockerfile's choice; DTU does not override its
+CA settings. Profiles without a gateway do not read host CA configuration or add trust settings.
 
 Chromium and Chrome on Linux read neither these variables nor the system store, only their own NSS store, so a browser in a twin needs the authority handed to it. `examples/web-tester` does it through agent-browser's `AGENT_BROWSER_CA_CERT`; a browser driven some other way imports `/etc/dtu/ca.crt` with `certutil`.
 
@@ -227,6 +242,14 @@ RUN update-ca-certificates
 ```
 
 Two lines, and only for a profile that installs during the build rather than at runtime. The authority is new for each universe, so every step after these lines is built again on every launch; put long installs that do not need it before them. Without them the universe still works everywhere else, since `launch` mounts the same file into the running container. `examples/served-repository` is a worked profile that does it.
+
+The same `dtu-ca` context now includes configured host certificates; no second host-CA context or custom
+CA-copying profile is needed. `update-ca-certificates` adds it to the image's existing roots. Clients with a
+separate bundled store, such as uv, must select the resulting complete store as usual, for example:
+
+```dockerfile
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt UV_SYSTEM_CERTS=true
+```
 
 Both lines are Debian and Alpine shaped. An image whose certificates live elsewhere writes its own equivalent; the build context is called `dtu-ca` and the file in it is `ca.crt`.
 

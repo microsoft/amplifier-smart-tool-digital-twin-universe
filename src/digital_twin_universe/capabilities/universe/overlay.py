@@ -15,10 +15,9 @@ import socket
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
-import certifi
 import yaml
 
-from digital_twin_universe.capabilities.universe import repository_snapshot
+from digital_twin_universe.capabilities.universe import repository_snapshot, trust
 from digital_twin_universe.capabilities.universe.compose import project_containers, service_name
 from digital_twin_universe.capabilities.universe.profile import Profile, Repository, XDtu
 from digital_twin_universe.capabilities.universe.state import UniverseRecord
@@ -42,14 +41,7 @@ CA_CONTEXT = "dtu-ca"
 MITM_CA = "/home/mitmproxy/.mitmproxy/mitmproxy-ca-cert.pem"
 
 # Each client reads its own variable and none reads another's, so trust is stated once in every dialect.
-CA_ENVIRONMENT = (
-    "SSL_CERT_FILE",
-    "REQUESTS_CA_BUNDLE",
-    "GIT_SSL_CAINFO",
-    "NODE_EXTRA_CA_CERTS",
-    "PIP_CERT",
-    "CURL_CA_BUNDLE",
-)
+CA_ENVIRONMENT = trust.CA_ENVIRONMENT
 NO_PROXY = f"localhost,127.0.0.1,::1,{GIT_SERVICE},{GATEWAY_SERVICE}"
 
 
@@ -84,6 +76,8 @@ def render(record: UniverseRecord, profile: Profile) -> Overlay:
     build_proxy = ""
     if x_dtu.needs_gateway:
         ca_path = _ca_path(assets)
+        ca_path.write_text(trust.public_roots(), encoding="utf-8")
+        ca_path.chmod(0o644)
         published = _free_port()
         services[GATEWAY_SERVICE] = _gateway_service(assets, profile, published)
         bootstrap.append(GATEWAY_SERVICE)
@@ -116,7 +110,7 @@ def export_ca(record: UniverseRecord, overlay: Overlay) -> None:
     minted = overlay.ca_path.with_suffix(".minted")
     gateway.copy_from(MITM_CA, minted)
     overlay.ca_path.write_text(
-        f"{Path(certifi.where()).read_text(encoding='utf-8')}\n{minted.read_text(encoding='utf-8')}", encoding="utf-8"
+        f"{overlay.ca_path.read_text(encoding='utf-8')}\n{minted.read_text(encoding='utf-8')}", encoding="utf-8"
     )
     # This public trust bundle is mounted into twins whose uid can differ from the host owner.
     overlay.ca_path.chmod(0o644)
@@ -191,7 +185,7 @@ def _gateway_service(assets: Path, profile: Profile, published: int) -> dict[str
         # Published for image builds alone: BuildKit's default builder joins no Compose network, so a build reaches
         # the gateway the only way it can, over the host. Everything at runtime uses the service name instead.
         "ports": [f"127.0.0.1:{published}:{GATEWAY_PORT}"],
-        "volumes": [f"{context}:/dtu:ro"],
+        "volumes": [f"{context}:/dtu:ro", f"{assets / CA_CONTEXT / CA_FILE}:{CA_MOUNT}:ro"],
         "environment": {
             "DTU_RULES": json.dumps(rules),
             "DTU_ALLOW": json.dumps(allow),
@@ -208,6 +202,8 @@ def _gateway_service(assets: Path, profile: Profile, published: int) -> dict[str
             "connection_strategy=lazy",
             "--set",
             "confdir=/home/mitmproxy/.mitmproxy",
+            "--set",
+            f"ssl_verify_upstream_trusted_ca={CA_MOUNT}",
             *_interception(rules, allow),
             "-s",
             "/dtu/gateway.py",
@@ -245,6 +241,10 @@ def _wiring(
     if _rewrites_github(profile.x_dtu):
         # uv reaches a GitHub repository through api.github.com, which is a different host and not rewritten.
         environment["UV_NO_GITHUB_FAST_PATH"] = "true"
+    explicit = profile.config["services"][name].get("environment") or {}
+    for variable in (*CA_ENVIRONMENT, "UV_SYSTEM_CERTS", "UV_NATIVE_TLS"):
+        if variable in explicit:
+            environment.pop(variable, None)
     wiring["environment"] = environment
     wiring["volumes"] = [f"{ca_path}:{CA_MOUNT}:ro"]
     if _builds(name, profile):

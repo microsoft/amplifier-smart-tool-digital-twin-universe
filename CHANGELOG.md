@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.3 (2026-12-10)
+
+- Preserve configured public CA certificates alongside public/system and gateway trust for gateway HTTPS, builds, and runtime clients.
+- Keep explicit profile CA settings and report unreadable or malformed host CA configuration as `ca-trust-invalid`.
+
 ## 0.7.2 (2026-12-08)
 
 - Requires `python-liquid` 3.x instead of 2.x.
