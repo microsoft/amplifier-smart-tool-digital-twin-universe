@@ -1,5 +1,6 @@
 """A public trust bundle stays readable without widening private state permissions."""
 
+import base64
 import os
 from pathlib import Path
 import ssl
@@ -223,3 +224,20 @@ def test_valid_self_signed_trust_anchor_without_ca_constraints_is_preserved(
     context.load_verify_locations(cadata=roots)
     with https_server(cert, key) as port, urlopen(f"https://localhost:{port}", context=context) as response:
         assert response.status == 200
+
+
+@pytest.mark.parametrize("is_ca", [True, False])
+def test_private_key_der_appended_inside_a_certificate_block_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_trust: None, is_ca: bool
+) -> None:
+    cert, key = certificate(tmp_path / "authority", is_ca=is_ca)
+    private_der = base64.b64decode("".join(key.read_text().splitlines()[1:-1]))
+    with_private_data = ssl.DER_cert_to_PEM_cert(ssl.PEM_cert_to_DER_cert(cert.read_text()) + private_der)
+    accepted = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    accepted.load_verify_locations(cadata=with_private_data)
+    cert.write_text(with_private_data)
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        trust.public_roots()
+    assert raised.value.code == "ca-trust-invalid"

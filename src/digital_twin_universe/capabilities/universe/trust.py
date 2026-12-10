@@ -67,9 +67,29 @@ def _load_certificates(context: ssl.SSLContext, path: Path, variable: str) -> li
         # Never carry keys, comments, or other data from a caller's file into a public build context.
         context.load_verify_locations(cadata="\n".join(certificates))
         # get_ca_certs omits accepted trust anchors without CA basicConstraints, such as system snakeoil certs.
-        return [ssl.PEM_cert_to_DER_cert(cert) for cert in certificates]
+        return [_certificate_der(cert) for cert in certificates]
     except (OSError, UnicodeError, ValueError, ssl.SSLError) as error:
         raise _invalid(variable, str(path)) from error
+
+
+def _certificate_der(certificate: str) -> bytes:
+    der = ssl.PEM_cert_to_DER_cert(certificate)
+    if len(der) < 2 or der[0] != 0x30:
+        raise ValueError("not a DER certificate sequence")
+    length = der[1]
+    header = 2
+    if length & 0x80:
+        size = length & 0x7F
+        if not size or size > len(der) - header:
+            raise ValueError("invalid DER certificate length")
+        header += size
+        length = int.from_bytes(der[2:header], "big")
+        if der[2] == 0 or length < 0x80:
+            raise ValueError("non-DER certificate length")
+    # OpenSSL accepts bytes after the X.509 sequence, including private-key DER in the same PEM block.
+    if header + length != len(der):
+        raise ValueError("trailing or incomplete DER certificate data")
+    return der
 
 
 def _invalid(variable: str, path: str) -> DigitalTwinUniverseError:
