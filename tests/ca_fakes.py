@@ -9,7 +9,7 @@ import subprocess
 from threading import Thread
 
 
-def certificate(directory: Path, address: str = "127.0.0.1") -> tuple[Path, Path]:
+def certificate(directory: Path, address: str = "127.0.0.1", is_ca: bool = True) -> tuple[Path, Path]:
     directory.mkdir()
     cert, key = directory / "ca.pem", directory / "key.pem"
     subprocess.run(
@@ -27,7 +27,7 @@ def certificate(directory: Path, address: str = "127.0.0.1") -> tuple[Path, Path
             "-addext",
             f"subjectAltName=DNS:localhost,IP:127.0.0.1,IP:{address}",
             "-addext",
-            "basicConstraints=critical,CA:TRUE",
+            f"basicConstraints=critical,CA:{'TRUE' if is_ca else 'FALSE'}",
             "-keyout",
             str(key),
             "-out",

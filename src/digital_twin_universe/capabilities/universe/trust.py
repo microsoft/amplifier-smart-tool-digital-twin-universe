@@ -29,43 +29,45 @@ def public_roots() -> str:
     files = [Path(certifi.where())]
     if Path(defaults.openssl_cafile).is_file():
         files.append(Path(defaults.openssl_cafile))
+    public: list[bytes] = []
     for path in files:
-        context.load_verify_locations(cafile=str(path))
+        public.extend(_load_certificates(context, path, "public/system CA file"))
     for variable in CA_ENVIRONMENT:
         if value := os.environ.get(variable):
-            _load_certificates(context, Path(value), variable)
+            public.extend(_load_certificates(context, Path(value), variable))
     for directory in defaults.openssl_capath.split(os.pathsep):
         if directory and Path(directory).is_dir():
-            _load_directory(context, Path(directory), "OpenSSL system CA directory")
+            public.extend(_load_directory(context, Path(directory), "OpenSSL system CA directory"))
     if value := os.environ.get("SSL_CERT_DIR"):
         for directory in value.split(os.pathsep):
             if directory:
-                _load_directory(context, Path(directory), "SSL_CERT_DIR")
-    return "".join(ssl.DER_cert_to_PEM_cert(cert) for cert in context.get_ca_certs(binary_form=True))
+                public.extend(_load_directory(context, Path(directory), "SSL_CERT_DIR"))
+    roots = dict.fromkeys([*context.get_ca_certs(binary_form=True), *public])
+    return "".join(ssl.DER_cert_to_PEM_cert(cert) for cert in roots)
 
 
-def _load_directory(context: ssl.SSLContext, directory: Path, variable: str) -> None:
+def _load_directory(context: ssl.SSLContext, directory: Path, variable: str) -> list[bytes]:
     try:
         paths = sorted(directory.iterdir())
     except OSError as error:
         raise _invalid(variable, str(directory)) from error
+    certificates: list[bytes] = []
     for path in paths:
         if HASHED_CERTIFICATE.fullmatch(path.name):
-            _load_certificates(context, path, variable)
+            certificates.extend(_load_certificates(context, path, variable))
+    return certificates
 
 
-def _load_certificates(context: ssl.SSLContext, path: Path, variable: str) -> None:
+def _load_certificates(context: ssl.SSLContext, path: Path, variable: str) -> list[bytes]:
     try:
         text = path.read_text(encoding="utf-8")
         certificates = CERTIFICATE.findall(text)
         if not certificates or len(certificates) != text.count("-----BEGIN CERTIFICATE-----"):
             raise ValueError("missing or incomplete PEM certificates")
-        configured = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        configured.load_verify_locations(cadata="\n".join(certificates))
-        if not configured.get_ca_certs():
-            raise ValueError("no CA certificates")
         # Never carry keys, comments, or other data from a caller's file into a public build context.
         context.load_verify_locations(cadata="\n".join(certificates))
+        # get_ca_certs omits accepted trust anchors without CA basicConstraints, such as system snakeoil certs.
+        return [ssl.PEM_cert_to_DER_cert(cert) for cert in certificates]
     except (OSError, UnicodeError, ValueError, ssl.SSLError) as error:
         raise _invalid(variable, str(path)) from error
 

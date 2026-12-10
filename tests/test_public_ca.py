@@ -202,3 +202,24 @@ def test_default_openssl_hashed_directory_roots_are_exported(
     monkeypatch.setattr(trust.ssl, "get_default_verify_paths", lambda: defaults)
 
     assert cert.read_text() in trust.public_roots()
+
+
+@pytest.mark.parametrize("source", ["SSL_CERT_FILE", "system-directory"])
+def test_valid_self_signed_trust_anchor_without_ca_constraints_is_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_trust: None, source: str
+) -> None:
+    cert, key = certificate(tmp_path / "self-signed", is_ca=False)
+    if source == "SSL_CERT_FILE":
+        monkeypatch.setenv(source, str(cert))
+    else:
+        directory = tmp_path / "system-hashed"
+        directory.mkdir()
+        (directory / "12345678.0").write_text(cert.read_text())
+        defaults = ssl.get_default_verify_paths()._replace(openssl_capath=str(directory))
+        monkeypatch.setattr(trust.ssl, "get_default_verify_paths", lambda: defaults)
+    roots = trust.public_roots()
+    assert cert.read_text() in roots
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=roots)
+    with https_server(cert, key) as port, urlopen(f"https://localhost:{port}", context=context) as response:
+        assert response.status == 200
