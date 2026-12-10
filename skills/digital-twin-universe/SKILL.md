@@ -5,7 +5,7 @@ description: >-
 license: MIT
 metadata:
   author: DavidKoleczek
-  version: "0.8.0"
+  version: "0.8.1"
   repository: https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe
 ---
 
@@ -17,13 +17,13 @@ Stands up an isolated, realistic environment from a profile on Docker Compose so
 
 ```bash
 # as a CLI, choosing the agent provider(s) you want
-uv tool install "digital-twin-universe[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.8.0"
+uv tool install "digital-twin-universe[all | copilot | amplifier-agent | codex | claude] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.8.1"
 
 # as a library, from another project
-uv add "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.8.0"
+uv add "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.8.1"
 
 # once, without installing
-uvx --from "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.8.0" digital-twin-universe --help
+uvx --from "digital-twin-universe[all] @ git+https://github.com/microsoft/amplifier-smart-tool-digital-twin-universe@v0.8.1" digital-twin-universe --help
 ```
 
 ## Use it

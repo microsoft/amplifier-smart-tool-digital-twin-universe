@@ -48,11 +48,11 @@ function App() {
       const listed = await listUniverses();
       setUniverses(listed.universes);
       setUnreadable(listed.unreadable);
+      setUpdatedAt(Date.now());
       setError(null);
     } catch (cause) {
       setError(describe(cause));
     } finally {
-      setUpdatedAt(Date.now());
       setRefreshing(false);
     }
   }, []);
@@ -106,6 +106,12 @@ function App() {
     } finally {
       setChecking(false);
     }
+  }
+
+  // The panel takes its focused control with it, so focus goes back into the table instead of to the page.
+  function closePanel(focus: string) {
+    setSelectedId(null);
+    document.querySelector<HTMLElement>(focus)?.focus();
   }
 
   const selected =
@@ -187,15 +193,19 @@ function App() {
           now={now}
           emptyMessage={emptyMessage}
         />
+        {/* A panel per universe, so what one panel showed, such as a copy checkmark, never carries to another. */}
         {selected !== null && (
           <UniversePanel
+            key={selected.id}
             universe={selected}
             now={now}
             checking={checking}
             onCheck={() => void check(selected.id)}
-            onClose={() => setSelectedId(null)}
+            onClose={() =>
+              closePanel(`[data-universe="${CSS.escape(selected.id)}"]`)
+            }
             onDestroyed={() => {
-              setSelectedId(null);
+              closePanel('[data-slot="table-container"] button');
               void refresh();
             }}
           />
