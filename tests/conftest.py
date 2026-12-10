@@ -1,4 +1,4 @@
-"""Fixtures shared by the test suite: Docker availability, host ports, state isolation, and git repositories."""
+"""Fixtures shared by the test suite: Docker availability, host ports, state and host CA isolation, and git repositories."""
 
 from collections.abc import Iterator
 from contextlib import suppress
@@ -12,7 +12,7 @@ from fakes import PROBE_FILES, MakeRepository, create_repository
 import pytest
 
 from digital_twin_universe import lib
-from digital_twin_universe.capabilities.universe import state
+from digital_twin_universe.capabilities.universe import state, trust
 
 NEEDS_DOCKER = "needs_docker"
 
@@ -55,6 +55,14 @@ def _worker_port_base(worker_id: str) -> int:
 _worker_ports: dict[str, Iterator[int]] = {}
 WORKER_PORT_BASE = 20000
 WORKER_PORT_SPAN = 500
+LAUNCHES_UNIVERSES = ("lifecycle", "overlay", "self_validation", "model")
+
+
+@pytest.fixture(autouse=True)
+def host_ca(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests render the same overlay on every host; live tests keep the CA a network that inspects TLS needs."""
+    if not any(request.node.get_closest_marker(marker) for marker in LAUNCHES_UNIVERSES):
+        monkeypatch.delenv(trust.CA_VARIABLE, raising=False)
 
 
 @pytest.fixture

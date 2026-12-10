@@ -55,7 +55,8 @@ Pass the id itself, not a container name, to the other commands.
 `~/.digital-twin-universe/universes/<id>/` holds `universe.json`, the record that leads an id
 back to the universe. A profile with `x-dtu.repositories`, `rewrites`, or `allow` also gets
 `dtu.yaml` there: an overlay adding a `git` service that serves the repositories and a
-`gateway` service every request goes through, started first. The record is written before
+`gateway` service every request goes through, started first. A CA file named in `x-dtu.ca` or
+`DIGITAL_TWIN_UNIVERSE_CA` also gets `dtu.yaml`, which mounts the CA bundle into every service. The record is written before
 anything starts, so a launch that fails after that point leaves a universe to `destroy`.
 
 Every service with a `build:` is rebuilt on every launch; Docker's build cache makes an

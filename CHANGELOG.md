@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.8.0 (2026-12-10)
+
+- A universe can trust extra CAs, such as the root of a network that inspects TLS. List PEM files in the new profile field `x-dtu.ca`, or name them on the host in `DIGITAL_TWIN_UNIVERSE_CA`, separated by `:` (`;` on Windows). The gateway, builds through the `dtu-ca` context, and running services trust them along with the public roots. Host trust stores and host CA variables such as `SSL_CERT_FILE` are not read.
+- A profile without a gateway gets the CA bundle, and no proxy, when a CA file is named.
+- A service that sets a CA variable, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS` in its own `environment` keeps its value.
+- `validate-profile` reports a missing or malformed CA file as `ca-trust-invalid` and says what is wrong, so `launch` refuses it before starting anything.
+- An empty list in `x-dtu`, such as `allow: []`, is accepted with Compose 2, which reports it as null.
+
 ## 0.7.2 (2026-12-08)
 
 - Requires `python-liquid` 3.x instead of 2.x.

@@ -3,10 +3,12 @@
 Every check runs `docker compose config`, so the whole file needs a daemon. Nothing here launches anything.
 """
 
+import os
 from pathlib import Path
 import textwrap
 from typing import Any
 
+from ca_fakes import certificate
 from fakes import MakeRepository
 import pytest
 
@@ -396,6 +398,76 @@ def test_launch_refuses_what_validate_rejects(tmp_path: Path, state_root: Path) 
         lib.launch(profile, timeout_seconds=60)
 
     assert raised.value.code == "profile-invalid"
+    assert not state_root.exists() or list(state_root.iterdir()) == []
+
+
+def _with_ca(ca: str, gateway: bool = True) -> str:
+    x_dtu = f"  twin_machine: box\n{REWRITES if gateway else ''}\n  ca: {ca}\n"
+    return VALID.replace("  twin_machine: box\n", x_dtu)
+
+
+@pytest.fixture
+def no_host_ca(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DIGITAL_TWIN_UNIVERSE_CA", raising=False)
+
+
+def test_a_missing_ca_file_is_an_error_at_its_index(tmp_path: Path, no_host_ca: None) -> None:
+    report = lib.validate_profile(_profile(tmp_path, _with_ca('["", ./missing.pem]')))
+
+    assert report.ok is False
+    assert _codes(report.errors) == ["ca-trust-invalid"]
+    assert report.errors[0].location == "x-dtu.ca[1]"
+    assert f"{tmp_path / 'missing.pem'}" in report.errors[0].message
+    assert report.errors[0].message.endswith(": file not found.")
+    assert "`x-dtu.ca`" in report.errors[0].remedy
+
+
+def test_a_malformed_file_in_the_host_variable_is_an_error_at_its_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cert, _ = certificate(tmp_path / "authority")
+    malformed = tmp_path / "malformed.pem"
+    malformed.write_text("-----BEGIN CERTIFICATE-----\nbroken\n-----END CERTIFICATE-----\n")
+    monkeypatch.setenv("DIGITAL_TWIN_UNIVERSE_CA", os.pathsep.join([str(cert), "", str(malformed)]))
+
+    report = lib.validate_profile(_profile(tmp_path, _with_ca("[]")))
+
+    assert _codes(report.errors) == ["ca-trust-invalid"]
+    assert report.errors[0].location == "DIGITAL_TWIN_UNIVERSE_CA[1]"
+    assert report.errors[0].message.endswith(": malformed certificate.")
+    assert "`DIGITAL_TWIN_UNIVERSE_CA`" in report.errors[0].remedy
+
+
+def test_readable_ca_files_from_both_sources_are_sound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    beside, _ = certificate(tmp_path / "certs")
+    host, _ = certificate(tmp_path / "host")
+    monkeypatch.setenv("DIGITAL_TWIN_UNIVERSE_CA", str(host))
+
+    report = lib.validate_profile(_profile(tmp_path, _with_ca(f"[./certs/{beside.name}]")))
+
+    assert report.ok is True
+    assert report.errors == []
+
+
+def test_ca_files_are_checked_without_a_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DIGITAL_TWIN_UNIVERSE_CA", str(tmp_path / "missing-host.pem"))
+
+    report = lib.validate_profile(_profile(tmp_path, _with_ca("[./missing.pem]", gateway=False)))
+
+    assert _codes(report.errors) == ["ca-trust-invalid", "ca-trust-invalid"]
+    assert [finding.location for finding in report.errors] == ["x-dtu.ca[0]", "DIGITAL_TWIN_UNIVERSE_CA[0]"]
+
+
+def test_launch_refuses_a_bad_ca_file_before_recording_anything(
+    tmp_path: Path, state_root: Path, no_host_ca: None
+) -> None:
+    profile = _profile(tmp_path, _with_ca("[./missing.pem]"))
+
+    with pytest.raises(DigitalTwinUniverseError) as raised:
+        lib.launch(profile, timeout_seconds=60)
+
+    assert raised.value.code == "profile-invalid"
+    assert "[ca-trust-invalid]" in raised.value.message
     assert not state_root.exists() or list(state_root.iterdir()) == []
 
 

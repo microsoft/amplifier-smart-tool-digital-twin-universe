@@ -43,6 +43,7 @@ x-dtu:
     - match: api.openai.com
       target: http://openai-mock:8080
   allow: [pypi.org]              # optional; when set, every other host is refused at the gateway
+  ca: [./certs/root.pem]         # optional; extra PEM CA files the universe trusts, relative to compose.yaml
 
 services:
   <twin>:
@@ -169,6 +170,8 @@ Errors mean the profile is not a universe; fix the cause each one names:
 - `routes-around-gateway`: a service sets `network_mode`, `networks`, `dns`, or `extra_hosts` while the gateway
   would be present. `mixed-platforms`: Windows and Linux services in one file.
 - `x-dtu-invalid`: a key `x-dtu` does not take, or a wrong type.
+- `ca-trust-invalid`: a file in `x-dtu.ca` or the host's `DIGITAL_TWIN_UNIVERSE_CA` is missing or not PEM
+  certificates.
 - `env-missing`: a `${NAME:?...}` the host has not set. This is not a defect when the request needs that variable:
   keep the `:?`, do not launch, and submit with `universe_id: null`, every check `pending`, and a note naming the
   variable. `profile-invalid`: Compose refused the file; its message says why.
