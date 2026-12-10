@@ -54,8 +54,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def https_server(cert: Path, key: Path) -> Generator[int]:
-    server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+def https_server(cert: Path, key: Path, port: int = 0) -> Generator[int]:
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)

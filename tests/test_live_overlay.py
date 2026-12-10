@@ -8,13 +8,16 @@ the CA, which is the part worth testing.
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 from typing import NamedTuple
 
-from ca_fakes import certificate, https_server
+import ca_fakes
+from ca_fakes import certificate
 from fakes import GIT, PROBE_FILES, create_repository
 import pytest
+import yaml
 
 from digital_twin_universe import lib
 from digital_twin_universe.capabilities.universe import state
@@ -415,73 +418,121 @@ def test_two_universes_serving_the_same_repository_do_not_collide(served: Served
         lib.destroy(second.id)
 
 
-def test_configured_ca_is_trusted_during_build_and_runtime_without_trusting_other_cas(
-    profile_directory: Path,
-    launch_universe: Launch,
-    served_repository: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class Upstreams(NamedTuple):
+    address: str
+    trusted_port: int
+    untrusted_port: int
+    certificate: Path
+
+
+@pytest.fixture
+def tls_upstreams(tmp_path: Path, launch_universe: Launch) -> Upstreams:
+    """Synthetic HTTPS endpoints on the selected daemon, including Docker Desktop's Linux VM."""
     address = subprocess.run(
         ["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout.strip()
-    cert, key = certificate(tmp_path / "approved", address)
-    other, other_key = certificate(tmp_path / "untrusted")
+    directory = tmp_path / "upstreams"
+    directory.mkdir()
+    cert, _ = certificate(directory / "approved", address)
+    certificate(directory / "untrusted", address)
+    shutil.copyfile(Path(ca_fakes.__file__), directory / "ca_fakes.py")
+    (directory / "serve.py").write_text(
+        "from pathlib import Path\nfrom threading import Event\nfrom ca_fakes import https_server\n"
+        "with https_server(Path('/fixtures/approved/ca.pem'), Path('/fixtures/approved/key.pem'), 8443), "
+        "https_server(Path('/fixtures/untrusted/ca.pem'), Path('/fixtures/untrusted/key.pem'), 8444):\n"
+        "    Event().wait()\n"
+    )
+    profile = directory / "compose.yaml"
+    profile.write_text(
+        yaml.safe_dump(
+            {
+                "name": "ca-upstreams",
+                "x-dtu": {
+                    "twin_machine": "tls",
+                    "urls": [
+                        {"port": 8443, "label": "trusted"},
+                        {"port": 8444, "label": "untrusted"},
+                    ],
+                },
+                "services": {
+                    "tls": {
+                        "image": "python:3.12-alpine",
+                        "command": ["python", "/fixtures/serve.py"],
+                        "volumes": [f"{directory}:/fixtures:ro"],
+                        "ports": ["8443", "8444"],
+                        "healthcheck": {
+                            "test": [
+                                "CMD",
+                                "python",
+                                "-c",
+                                (
+                                    "import ssl, urllib.request; urllib.request.urlopen('https://localhost:8443', "
+                                    "context=ssl.create_default_context(cafile='/fixtures/approved/ca.pem'), timeout=5).close()"
+                                ),
+                            ],
+                            "interval": "2s",
+                        },
+                    }
+                },
+            }
+        )
+    )
+    upstream = launch_universe(profile)
+    ports = {url.label: url.port for url in upstream.urls}
+    return Upstreams(address, ports["trusted"], ports["untrusted"], cert)
+
+
+def test_configured_ca_is_trusted_during_build_and_runtime_without_trusting_other_cas(
+    profile_directory: Path,
+    launch_universe: Launch,
+    served_repository: Path,
+    tls_upstreams: Upstreams,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    address, port, other_port, cert = tls_upstreams
     monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-    with https_server(cert, key) as port, https_server(other, other_key) as other_port:
-        dockerfile = (
-            TWIN_DOCKERFILE
-            + "USER root\n"
-            + "COPY --from=dtu-ca ca.crt /usr/local/share/ca-certificates/digital-twin-universe.crt\n"
-            + "RUN update-ca-certificates\n"
-            + f"RUN curl --max-time 20 --fail --silent --show-error https://localhost:{port} > /home/user/build-https\n"
-            + "USER user\n"
-        )
-        profile = _profile(
-            profile_directory,
-            SERVED.format(repository=served_repository, url=SERVED_URL),
-            dockerfile,
-        )
-        universe = launch_universe(profile)
-        build = lib.execute(universe.id, "cat /home/user/build-https")
-        assert build.exit_code == 0, build.stderr
-        assert build.stdout.strip() == "configured-ca-verified"
-        for client in (
-            f"curl --max-time 20 --fail --silent --show-error https://{address}:{port}",
-            f"python3 -c 'import requests; print(requests.get(\"https://{address}:{port}\", timeout=20).text)'",
-        ):
-            result = lib.execute(universe.id, client)
-            assert result.exit_code == 0, result.stderr
-            assert result.stdout.strip() == "configured-ca-verified"
-        refused = lib.execute(universe.id, f"curl --max-time 20 --silent --show-error https://{address}:{other_port}")
-        assert refused.exit_code == 60, refused.stderr
-        assert "certificate" in refused.stderr.lower()
-        assert _clone(universe, into="gateway-still-trusted") == MARKER
+    dockerfile = (
+        TWIN_DOCKERFILE
+        + "USER root\n"
+        + "COPY --from=dtu-ca ca.crt /usr/local/share/ca-certificates/digital-twin-universe.crt\n"
+        + "RUN update-ca-certificates\n"
+        + f"RUN curl --max-time 20 --fail --silent --show-error https://{address}:{port} > /home/user/build-https\n"
+        + "USER user\n"
+    )
+    profile = _profile(profile_directory, SERVED.format(repository=served_repository, url=SERVED_URL), dockerfile)
+    universe = launch_universe(profile)
+    build = lib.execute(universe.id, "cat /home/user/build-https")
+    assert build.exit_code == 0, build.stderr
+    assert build.stdout.strip() == "configured-ca-verified"
+    for client in (
+        f"curl --max-time 20 --fail --silent --show-error https://{address}:{port}",
+        f"python3 -c 'import requests; print(requests.get(\"https://{address}:{port}\", timeout=20).text)'",
+    ):
+        result = lib.execute(universe.id, client)
+        assert result.exit_code == 0, result.stderr
+        assert result.stdout.strip() == "configured-ca-verified"
+    refused = lib.execute(universe.id, f"curl --max-time 20 --silent --show-error https://{address}:{other_port}")
+    assert refused.exit_code == 60, refused.stderr
+    assert "certificate" in refused.stderr.lower()
+    assert _clone(universe, into="gateway-still-trusted") == MARKER
 
 
 def test_gateway_verifies_a_configured_ca_when_filtering_https(
     profile_directory: Path,
     launch_universe: Launch,
-    tmp_path: Path,
+    tls_upstreams: Upstreams,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    address = subprocess.run(
-        ["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    cert, key = certificate(tmp_path / "approved", address)
+    address, port, _, cert = tls_upstreams
     monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-    with https_server(cert, key) as port:
-        profile = _profile(
-            profile_directory,
-            f"name: configured-gateway\nx-dtu:\n  twin_machine: box\n  allow: [{address}]\n" + TWIN,
-        )
-        universe = launch_universe(profile)
-        result = lib.execute(universe.id, f"curl --max-time 20 --fail --silent --show-error https://{address}:{port}")
-        assert result.exit_code == 0, result.stderr
-        assert result.stdout.strip() == "configured-ca-verified"
+    profile = _profile(
+        profile_directory,
+        f"name: configured-gateway\nx-dtu:\n  twin_machine: box\n  allow: [{address}]\n" + TWIN,
+    )
+    universe = launch_universe(profile)
+    result = lib.execute(universe.id, f"curl --max-time 20 --fail --silent --show-error https://{address}:{port}")
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "configured-ca-verified"

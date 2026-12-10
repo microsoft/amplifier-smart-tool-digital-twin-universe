@@ -9,9 +9,11 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 from ca_fakes import certificate, https_server
+import certifi
 import pytest
 
 from digital_twin_universe.capabilities.universe import overlay, state, trust
+from digital_twin_universe.capabilities.universe.profile import Profile, XDtu
 from digital_twin_universe.schemas import DigitalTwinUniverseError
 
 
@@ -128,8 +130,6 @@ def test_openssl_hashed_directory_certificates_are_exported(
 
 @pytest.mark.parametrize("value", ["/explicit/ca.pem", "", None])
 def test_explicit_profile_trust_takes_precedence(tmp_path: Path, value: str | None) -> None:
-    from digital_twin_universe.capabilities.universe.profile import Profile, XDtu
-
     explicit = dict.fromkeys((*overlay.CA_ENVIRONMENT, "UV_SYSTEM_CERTS", "UV_NATIVE_TLS"), value)
     profile = Profile(
         path=tmp_path / "compose.yaml",
@@ -157,9 +157,48 @@ def test_no_extra_ca_keeps_public_and_system_roots(clean_trust: None) -> None:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(cadata=trust.public_roots())
     original = ssl.create_default_context()
-    import certifi
-
     public = ssl.create_default_context(cafile=certifi.where())
     actual = set(context.get_ca_certs(binary_form=True))
     assert set(original.get_ca_certs(binary_form=True)) <= actual
     assert set(public.get_ca_certs(binary_form=True)) <= actual
+
+
+@pytest.mark.parametrize("variable", ["UV_SYSTEM_CERTS", "UV_NATIVE_TLS"])
+@pytest.mark.parametrize("value", ["false", "", None])
+def test_either_explicit_uv_alias_suppresses_both_defaults(tmp_path: Path, variable: str, value: str | None) -> None:
+    profile = Profile(
+        path=tmp_path / "compose.yaml",
+        name="explicit",
+        description=None,
+        twin_machine="box",
+        services=["box"],
+        x_dtu=XDtu(allow=["example.com"]),
+        config={"services": {"box": {"environment": {variable: value}}}},
+    )
+    record = state.UniverseRecord(
+        id="dtu-explicit",
+        name="explicit",
+        description=None,
+        profile_path=profile.path,
+        twin_machine="box",
+        created_at=state.now(),
+    )
+    wiring = overlay._wiring("box", record, profile, tmp_path / "ca.crt", ["gateway"], "")
+    assert "UV_SYSTEM_CERTS" not in wiring["environment"]
+    assert "UV_NATIVE_TLS" not in wiring["environment"]
+
+
+def test_default_openssl_hashed_directory_roots_are_exported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_trust: None
+) -> None:
+    cert, _ = certificate(tmp_path / "authority")
+    directory = tmp_path / "system-hashed"
+    directory.mkdir()
+    (directory / "12345678.0").write_text(cert.read_text())
+    defaults = ssl.get_default_verify_paths()._replace(
+        openssl_cafile=str(tmp_path / "absent.pem"),
+        openssl_capath=str(directory),
+    )
+    monkeypatch.setattr(trust.ssl, "get_default_verify_paths", lambda: defaults)
+
+    assert cert.read_text() in trust.public_roots()

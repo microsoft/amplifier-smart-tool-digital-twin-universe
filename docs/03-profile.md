@@ -213,7 +213,8 @@ exported, never private keys, comments, or other source-file content. Missing, u
 configured certificates fail launch with `ca-trust-invalid`, naming the setting to fix or unset.
 
 An explicit service `environment` value for any CA variable above, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS`
-takes precedence over DTU's runtime default for that variable, including empty/null values. Paths there refer
+takes precedence over DTU's runtime default for that variable, including empty/null values. Explicitly setting
+either uv alias suppresses both automatic uv trust settings. Paths there refer
 to the container, not host files to export. A profile choosing its own bundle must include any gateway and
 public trust its clients need. Build-time trust remains the Dockerfile's choice; DTU does not override its
 CA settings. Profiles without a gateway do not read host CA configuration or add trust settings.
@@ -243,7 +244,7 @@ RUN update-ca-certificates
 
 Two lines, and only for a profile that installs during the build rather than at runtime. The authority is new for each universe, so every step after these lines is built again on every launch; put long installs that do not need it before them. Without them the universe still works everywhere else, since `launch` mounts the same file into the running container. `examples/served-repository` is a worked profile that does it.
 
-The same `dtu-ca` context now includes configured host certificates; no second host-CA context or custom
+The same `dtu-ca` context includes configured host certificates; no second host-CA context or custom
 CA-copying profile is needed. `update-ca-certificates` adds it to the image's existing roots. Clients with a
 separate bundled store, such as uv, must select the resulting complete store as usual, for example:
 

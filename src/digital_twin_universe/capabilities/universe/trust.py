@@ -34,18 +34,24 @@ def public_roots() -> str:
     for variable in CA_ENVIRONMENT:
         if value := os.environ.get(variable):
             _load_certificates(context, Path(value), variable)
+    for directory in defaults.openssl_capath.split(os.pathsep):
+        if directory and Path(directory).is_dir():
+            _load_directory(context, Path(directory), "OpenSSL system CA directory")
     if value := os.environ.get("SSL_CERT_DIR"):
         for directory in value.split(os.pathsep):
-            if not directory:
-                continue
-            try:
-                paths = sorted(Path(directory).iterdir())
-            except OSError as error:
-                raise _invalid("SSL_CERT_DIR", directory) from error
-            for path in paths:
-                if HASHED_CERTIFICATE.fullmatch(path.name):
-                    _load_certificates(context, path, "SSL_CERT_DIR")
+            if directory:
+                _load_directory(context, Path(directory), "SSL_CERT_DIR")
     return "".join(ssl.DER_cert_to_PEM_cert(cert) for cert in context.get_ca_certs(binary_form=True))
+
+
+def _load_directory(context: ssl.SSLContext, directory: Path, variable: str) -> None:
+    try:
+        paths = sorted(directory.iterdir())
+    except OSError as error:
+        raise _invalid(variable, str(directory)) from error
+    for path in paths:
+        if HASHED_CERTIFICATE.fullmatch(path.name):
+            _load_certificates(context, path, variable)
 
 
 def _load_certificates(context: ssl.SSLContext, path: Path, variable: str) -> None:
@@ -68,5 +74,5 @@ def _invalid(variable: str, path: str) -> DigitalTwinUniverseError:
     return DigitalTwinUniverseError(
         "ca-trust-invalid",
         f"Cannot load public CA certificates from {variable}={path}.",
-        f"Set {variable} to readable PEM CA certificates (OpenSSL hashed directories for SSL_CERT_DIR), or unset it.",
+        "Provide readable PEM CA certificates (OpenSSL hashed directories for CA directories); fix or unset configured CA settings.",
     )

@@ -242,9 +242,12 @@ def _wiring(
         # uv reaches a GitHub repository through api.github.com, which is a different host and not rewritten.
         environment["UV_NO_GITHUB_FAST_PATH"] = "true"
     explicit = profile.config["services"][name].get("environment") or {}
-    for variable in (*CA_ENVIRONMENT, "UV_SYSTEM_CERTS", "UV_NATIVE_TLS"):
+    for variable in CA_ENVIRONMENT:
         if variable in explicit:
             environment.pop(variable, None)
+    if "UV_SYSTEM_CERTS" in explicit or "UV_NATIVE_TLS" in explicit:
+        environment.pop("UV_SYSTEM_CERTS")
+        environment.pop("UV_NATIVE_TLS")
     wiring["environment"] = environment
     wiring["volumes"] = [f"{ca_path}:{CA_MOUNT}:ro"]
     if _builds(name, profile):
