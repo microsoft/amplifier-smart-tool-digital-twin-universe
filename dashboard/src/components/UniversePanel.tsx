@@ -1,5 +1,5 @@
 import { Check, Copy, ExternalLink, Info, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { DestroyDialog } from "@/components/DestroyDialog";
 import { StatusDot } from "@/components/StatusDot";
@@ -9,18 +9,33 @@ import { app } from "@/lib/host";
 import { capitalize } from "@/lib/status";
 import { relativeTime } from "@/lib/time";
 import type { Universe } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 function readiness(universe: Universe) {
   const checked = universe.services.filter(
     (service) => service.health !== null,
   );
-  const failing = checked.filter((service) => service.health !== "healthy");
+  const pending = checked.filter((service) => service.health !== "healthy");
   return {
     checked,
-    failing,
-    ready: checked.length > 0 && failing.length === 0,
+    pending,
+    failing: pending.some((service) => service.health === "unhealthy"),
+    ready: checked.length > 0 && pending.length === 0,
   };
 }
+
+const NOTICES = {
+  orange: {
+    box: "border-orange-200 bg-orange-50 dark:border-orange-900 dark:bg-orange-950/40",
+    icon: "text-orange-500",
+    title: "text-orange-900 dark:text-orange-200",
+  },
+  amber: {
+    box: "border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40",
+    icon: "text-amber-500",
+    title: "text-amber-900 dark:text-amber-200",
+  },
+};
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -128,11 +143,29 @@ export function UniversePanel({
   const twin = universe.services.find(
     (service) => service.name === universe.twin_machine,
   );
-  const { checked, failing, ready } = readiness(universe);
+  const { checked, pending, failing, ready } = readiness(universe);
+  const stopped = universe.state === "stopped";
+  const notice = failing ? NOTICES.orange : NOTICES.amber;
   const created = new Date(universe.created_at);
+  const panelRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    // Below lg the panel stacks under the table, where opening it from a row would otherwise go unseen.
+    if (window.matchMedia("(min-width: 64rem)").matches) {
+      return;
+    }
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panelRef.current?.scrollIntoView({
+      behavior: still ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [universe.id]);
 
   return (
-    <aside className="flex flex-col gap-5 self-start rounded-lg border p-6">
+    <aside
+      ref={panelRef}
+      className="flex min-w-0 flex-col gap-5 self-start rounded-lg border p-6"
+    >
       <div className="flex items-start justify-between gap-2">
         <h2 className="text-lg font-semibold break-all">{universe.id}</h2>
         <Button
@@ -167,31 +200,62 @@ export function UniversePanel({
             />
           }
         />
-        <Row
-          label="Readiness"
-          value={
-            <StatusDot
-              tone={ready ? "green" : checked.length === 0 ? "gray" : "orange"}
-              label={
-                checked.length === 0
-                  ? "No healthchecks"
-                  : ready
-                    ? "Ready"
-                    : "Not ready"
-              }
-              className="font-medium"
-            />
-          }
-        />
-        {checked.length > 0 && !ready && (
-          <div className="flex items-start gap-2 rounded-md border border-orange-200 bg-orange-50 p-3 text-sm dark:border-orange-900 dark:bg-orange-950/40">
-            <Info className="mt-0.5 size-4 shrink-0 text-orange-500" />
+        {stopped ? (
+          <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm">
+            <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <div className="flex-1">
-              <p className="font-medium text-orange-900 dark:text-orange-200">
-                {checked.length - failing.length} of {checked.length} checks
+              <p className="font-medium">Stopped</p>
+              <p className="text-muted-foreground">
+                Its containers and data stay until you destroy it. Nothing runs
+                in it, so it has no URLs or shell, but{" "}
+                <code>digital-twin-universe export-files</code> can still copy
+                files out of the twin.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <Row
+            label="Readiness"
+            value={
+              <StatusDot
+                tone={
+                  ready
+                    ? "green"
+                    : checked.length === 0
+                      ? "gray"
+                      : failing
+                        ? "orange"
+                        : "amber"
+                }
+                label={
+                  checked.length === 0
+                    ? "No healthchecks"
+                    : ready
+                      ? "Ready"
+                      : failing
+                        ? "Not ready"
+                        : "Starting"
+                }
+                className="font-medium"
+              />
+            }
+          />
+        )}
+        {!stopped && checked.length > 0 && !ready && (
+          <div
+            className={cn(
+              "flex items-start gap-2 rounded-md border p-3 text-sm",
+              notice.box,
+            )}
+          >
+            <Info className={cn("mt-0.5 size-4 shrink-0", notice.icon)} />
+            <div className="flex-1">
+              <p className={cn("font-medium", notice.title)}>
+                {failing ? "" : "Still starting, "}
+                {checked.length - pending.length} of {checked.length} checks
                 passed
               </p>
-              {failing.map((service) => (
+              {pending.map((service) => (
                 <p key={service.name} className="text-muted-foreground">
                   {service.name} &middot; {service.health}
                 </p>
@@ -209,17 +273,23 @@ export function UniversePanel({
         )}
       </div>
 
-      <Separator />
+      {!stopped && (
+        <>
+          <Separator />
 
-      <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-semibold">Access</h3>
-        {universe.urls.length === 0 && (
-          <p className="text-sm text-muted-foreground">No published ports.</p>
-        )}
-        {universe.urls.map((url) => (
-          <Link key={url.url} url={url.url} label={url.label ?? url.path} />
-        ))}
-      </div>
+          <div className="flex flex-col gap-2">
+            <h3 className="text-sm font-semibold">Access</h3>
+            {universe.urls.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                No published ports.
+              </p>
+            )}
+            {universe.urls.map((url) => (
+              <Link key={url.url} url={url.url} label={url.label ?? url.path} />
+            ))}
+          </div>
+        </>
+      )}
 
       <Separator />
 
@@ -236,10 +306,12 @@ export function UniversePanel({
         <Row label="Twin" value={universe.twin_machine} />
         <Row label="Profile path" value={universe.profile_path} />
         <Row label="State path" value={universe.state_path} />
-        <CopyText
-          text={`digital-twin-universe exec --id ${universe.id}`}
-          label="Copy command"
-        />
+        {!stopped && (
+          <CopyText
+            text={`digital-twin-universe exec --id ${universe.id}`}
+            label="Copy command"
+          />
+        )}
       </div>
 
       <Separator />
