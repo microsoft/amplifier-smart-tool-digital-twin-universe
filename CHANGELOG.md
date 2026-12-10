@@ -8,6 +8,7 @@
 - A profile without a gateway gets the CA bundle, and no proxy, when a CA file is named.
 - A service that sets a CA variable, `UV_SYSTEM_CERTS`, or `UV_NATIVE_TLS` in its own `environment` keeps its value.
 - `validate-profile` reports a missing or malformed CA file as `ca-trust-invalid` and says what is wrong, so `launch` refuses it before starting anything.
+- An empty list in `x-dtu`, such as `allow: []`, is accepted with Compose 2, which reports it as null.
 
 ## 0.7.2 (2026-12-08)
 

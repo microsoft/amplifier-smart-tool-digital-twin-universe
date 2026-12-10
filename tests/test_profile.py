@@ -8,6 +8,7 @@ from digital_twin_universe.capabilities.universe import profile as profile_modul
 from digital_twin_universe.capabilities.universe.profile import (
     EXAMPLES_DIRECTORY,
     PROFILE_DIRECTORY,
+    XDtu,
     load,
     resolve_path,
 )
@@ -176,3 +177,9 @@ def test_a_missing_docker_executable_is_docker_unavailable(tmp_path: Path, monke
 
     assert raised.value.code == "docker-unavailable"
     assert "digital-twin-universe check" in raised.value.remedy
+
+
+def test_an_x_dtu_list_compose_reports_as_null_is_empty() -> None:
+    lists = XDtu.model_validate(dict.fromkeys(["urls", "repositories", "rewrites", "allow", "ca"]))
+
+    assert lists == XDtu()

@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from python_on_whales import ClientNotFoundError
 from python_on_whales.exceptions import DockerException
 
@@ -55,6 +55,12 @@ class XDtu(BaseModel):
     rewrites: list[Rewrite] = Field(default_factory=list)
     allow: list[str] = Field(default_factory=list)
     ca: list[str] = Field(default_factory=list)
+
+    @field_validator("urls", "repositories", "rewrites", "allow", "ca", mode="before")
+    @classmethod
+    def _empty_list(cls, value: object) -> object:
+        # Compose 2 reports an empty list under an `x-` key as null, so `allow: []` arrives as None.
+        return [] if value is None else value
 
     @property
     def serves_repositories(self) -> bool:
