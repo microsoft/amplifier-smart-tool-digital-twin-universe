@@ -18,6 +18,8 @@ const VIEW_URI = "ui://digital-twin-universe/dashboard";
 const SANDBOX_ATTRIBUTE = "allow-scripts allow-same-origin allow-forms";
 const PROXY_READY: McpUiSandboxProxyReadyNotification["method"] =
   "ui/notifications/sandbox-proxy-ready";
+// A sandbox port that does not answer leaves the browser's error page in the frame, which never announces itself.
+const SANDBOX_TIMEOUT_MS = 10000;
 
 const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
 const theme = (): McpUiTheme => (darkScheme.matches ? "dark" : "light");
@@ -71,13 +73,22 @@ function loadSandbox(
   if (allow) {
     iframe.setAttribute("allow", allow);
   }
-  const ready = new Promise<HTMLIFrameElement>((resolve) => {
+  const ready = new Promise<HTMLIFrameElement>((resolve, reject) => {
     const listener = ({ source, data }: MessageEvent) => {
       if (source === iframe.contentWindow && data?.method === PROXY_READY) {
         window.removeEventListener("message", listener);
+        clearTimeout(timeout);
         resolve(iframe);
       }
     };
+    const timeout = setTimeout(() => {
+      window.removeEventListener("message", listener);
+      reject(
+        new Error(
+          `The sandbox at ${url.origin} did not answer within ${SANDBOX_TIMEOUT_MS / 1000} seconds.`,
+        ),
+      );
+    }, SANDBOX_TIMEOUT_MS);
     window.addEventListener("message", listener);
   });
   iframe.src = url.href;

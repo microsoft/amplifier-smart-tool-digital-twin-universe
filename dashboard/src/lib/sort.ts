@@ -29,6 +29,15 @@ export function sortUniverses(universes: Universe[], sort: Sort): Universe[] {
   );
 }
 
+/** Sorts by id alone, which is all an unreadable universe has to place it among the others. */
+export function sortById<T extends { id: string }>(
+  rows: T[],
+  direction: Sort["direction"],
+): T[] {
+  const sign = direction === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => sign * a.id.localeCompare(b.id));
+}
+
 /** Clicking the active column flips it; clicking another starts it ascending. */
 export function toggleSort(sort: Sort, key: SortKey): Sort {
   if (sort.key !== key) {

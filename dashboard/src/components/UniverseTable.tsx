@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { groupByName, type Sort, type SortKey } from "@/lib/sort";
+import { groupByName, sortById, type Sort, type SortKey } from "@/lib/sort";
 import { capitalize, toneForState } from "@/lib/status";
 import { relativeTime } from "@/lib/time";
 import type { UnreadableUniverse, Universe } from "@/lib/types";
@@ -238,17 +238,19 @@ export function UniverseTable({
     setCollapsed(next);
   }
 
-  const rows = (list: Universe[], indented: boolean) =>
-    list.map((universe) => (
-      <UniverseRow
-        key={universe.id}
-        universe={universe}
-        selected={universe.id === selectedId}
-        onSelect={onSelect}
-        now={now}
-        indented={indented}
-      />
-    ));
+  // Unreadable universes have no profile, state, or creation time, so only an ungrouped id sort can place them.
+  const byId = !grouped && sort.key === "id";
+
+  const row = (universe: Universe, indented: boolean) => (
+    <UniverseRow
+      key={universe.id}
+      universe={universe}
+      selected={universe.id === selectedId}
+      onSelect={onSelect}
+      now={now}
+      indented={indented}
+    />
+  );
 
   return (
     <Table>
@@ -278,7 +280,16 @@ export function UniverseTable({
             </TableCell>
           </TableRow>
         )}
-        {!grouped && rows(universes, false)}
+        {byId &&
+          sortById([...universes, ...unreadable], sort.direction).map(
+            (universe) =>
+              "code" in universe ? (
+                <UnreadableRow key={universe.id} universe={universe} />
+              ) : (
+                row(universe, false)
+              ),
+          )}
+        {!grouped && !byId && universes.map((universe) => row(universe, false))}
         {grouped &&
           groupByName(universes).map(([name, members]) => {
             const open = !collapsed.has(name);
@@ -309,12 +320,13 @@ export function UniverseTable({
                   </button>
                 </TableCell>
               </TableRow>,
-              ...(open ? rows(members, true) : []),
+              ...(open ? members.map((universe) => row(universe, true)) : []),
             ];
           })}
-        {unreadable.map((universe) => (
-          <UnreadableRow key={universe.id} universe={universe} />
-        ))}
+        {!byId &&
+          unreadable.map((universe) => (
+            <UnreadableRow key={universe.id} universe={universe} />
+          ))}
       </TableBody>
     </Table>
   );
