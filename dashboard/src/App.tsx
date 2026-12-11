@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Toolbar, type Filter } from "@/components/Toolbar";
 import { UniversePanel } from "@/components/UniversePanel";
@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 
 const POLL_MS = 5000;
 const CLOCK_MS = 1000;
+const STILL_RUNNING =
+  "Check that `digital-twin-universe dashboard` is still running.";
 
 function matches(universe: Universe, search: string, filter: Filter): boolean {
   if (filter !== "all" && universe.state !== filter) {
@@ -41,6 +43,8 @@ function App() {
     direction: "desc",
   });
   const [now, setNow] = useState(() => Date.now());
+  // Read by the refresh callback, which stays the same across renders so the poll keeps its timer.
+  const hasList = useRef(false);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -49,9 +53,14 @@ function App() {
       setUniverses(listed.universes);
       setUnreadable(listed.unreadable);
       setUpdatedAt(Date.now());
+      hasList.current = true;
       setError(null);
     } catch (cause) {
-      setError(describe(cause));
+      setError(
+        hasList.current
+          ? `Could not refresh the universes, so the ones shown may be out of date. ${STILL_RUNNING} Error: ${describe(cause)}`
+          : `Could not load the universes. ${STILL_RUNNING} Error: ${describe(cause)}`,
+      );
     } finally {
       setRefreshing(false);
     }
@@ -66,6 +75,7 @@ function App() {
             setUniverses(listed.universes);
             setUnreadable(listed.unreadable);
             setUpdatedAt(Date.now());
+            hasList.current = true;
           } catch (cause) {
             setError(describe(cause));
           }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.2 (2026-12-11)
+
+- Dashboard improvements for error messages and sorting unreadable universes.
+
 ## 0.8.1 (2026-12-10)
 
 - Dashboard improvements for small screens and keyboard use.
