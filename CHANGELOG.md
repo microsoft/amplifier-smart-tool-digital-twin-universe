@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.3 (2026-12-14)
+
+- Supports `gpt-6.3-astra` on the `codex` agent provider and `openai/gpt-6.3-astra` on `amplifier-agent`.
+- Updated the Codex SDK to 0.177.4.
+- Updated Amplifier Agent to 0.31.3.
+
 ## 0.8.2 (2026-12-11)
 
 - Dashboard improvements for error messages and sorting unreadable universes.
