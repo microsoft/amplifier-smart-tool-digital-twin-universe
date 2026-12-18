@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.4 (2026-12-18)
+
+- Updated dependencies and agent SDKs.
+
 ## 0.8.3 (2026-12-14)
 
 - Supports `gpt-6.3-astra` on the `codex` agent provider and `openai/gpt-6.3-astra` on `amplifier-agent`.
