@@ -23,7 +23,8 @@ su-exec git gitea admin user create --username dtu --password "$DTU_PASSWORD" \
 
 su-exec git gitea web &
 
-until wget -q -O /dev/null http://127.0.0.1:3000/api/healthz; do sleep 1; done
+# BusyBox wget ignores NO_PROXY, so clear proxy env and pass -Y off for loopback probes.
+until HTTP_PROXY= http_proxy= wget -Y off -q -O /dev/null http://127.0.0.1:3000/api/healthz; do sleep 1; done
 
 for source in /repos/*/; do
     name=$(basename "$source")

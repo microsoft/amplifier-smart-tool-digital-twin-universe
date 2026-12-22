@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.5 (2026-12-22)
+
+- Disable HTTP proxying (`-Y off`, plus clearing `HTTP_PROXY`/`http_proxy` in shell probes) on all Alpine BusyBox `wget` loopback healthchecks and readiness polls (`web-site`, `web-tester`, and Gitea repository bootstrap/healthcheck), because BusyBox `wget` ignores `NO_PROXY`.
+
 ## 0.8.4 (2026-12-18)
 
 - Updated dependencies and agent SDKs.
