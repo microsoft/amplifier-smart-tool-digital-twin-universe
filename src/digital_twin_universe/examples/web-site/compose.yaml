@@ -24,6 +24,7 @@ services:
     ports:
       - "${DTU_WEB_SITE_PORT:-8410}:8000"
     # http.server binds IPv4 only, and Alpine resolves `localhost` to ::1 first, so probe the address.
+    # BusyBox wget ignores NO_PROXY, so -Y off keeps loopback probes off a container HTTP proxy.
     healthcheck:
-      test: [CMD, wget, -q, -O-, "http://127.0.0.1:8000/"]
+      test: [CMD, wget, -Y, "off", -q, -O-, "http://127.0.0.1:8000/"]
       interval: 2s

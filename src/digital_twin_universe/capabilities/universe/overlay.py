@@ -177,9 +177,10 @@ def _git_service(assets: Path, profile_path: Path, repositories: Iterable[Reposi
         ],
         "healthcheck": {
             # Gitea serves the first pushed HEAD before all refs and repositories have been published.
+            # BusyBox wget ignores NO_PROXY, so clear proxy env and pass -Y off for loopback probes.
             "test": [
                 "CMD-SHELL",
-                f"test -f /work/repositories-ready && wget -q -O /dev/null http://127.0.0.1:{GIT_PORT}/api/healthz",
+                f"test -f /work/repositories-ready && HTTP_PROXY= http_proxy= wget -Y off -q -O /dev/null http://127.0.0.1:{GIT_PORT}/api/healthz",
             ],
             "interval": "2s",
             "timeout": "5s",
