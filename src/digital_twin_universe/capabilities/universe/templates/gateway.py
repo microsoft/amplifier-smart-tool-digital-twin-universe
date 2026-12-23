@@ -16,6 +16,8 @@ from typing import NamedTuple
 from urllib.parse import ParseResult, unquote, urlparse
 
 from mitmproxy import connection, ctx, http
+from mitmproxy.proxy import layer
+from mitmproxy.proxy.layers.http import _upstream_proxy
 
 RULES = json.loads(os.environ.get("DTU_RULES", "[]"))
 ALLOW = [host.lower() for host in json.loads(os.environ.get("DTU_ALLOW", "[]"))]
@@ -168,20 +170,36 @@ def _normalize_host(host: str) -> str:
     return lowered
 
 
-def _strip_entry_port(entry: str) -> str:
+def _parse_entry_port(port_text: str) -> int | None:
+    if not port_text or not port_text.isascii() or not port_text.isdigit():
+        return None
+    port = int(port_text)
+    return port if 1 <= port <= 65535 else None
+
+
+def _split_entry_host_port(entry: str) -> tuple[str, int | None] | None:
     if entry.startswith("["):
         end = entry.find("]")
-        return entry[1:end] if end != -1 else entry
+        if end == -1:
+            return None
+        host, rest = entry[1:end], entry[end + 1 :]
+        if not rest:
+            return host, None
+        if not rest.startswith(":"):
+            return None
+        port = _parse_entry_port(rest[1:])
+        return (host, port) if port is not None else None
     if entry.count(":") == 1:
-        host, _, port = entry.partition(":")
-        if port.isdigit():
-            return host
-    return entry
+        host, _, port_text = entry.partition(":")
+        port = _parse_entry_port(port_text)
+        return (host, port) if port is not None else None
+    return entry, None
 
 
 def _entry_matches_host(
     entry: str,
     normalized: str,
+    port: int | None,
     host_ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
 ) -> bool:
     if entry == "*":
@@ -193,13 +211,24 @@ def _entry_matches_host(
             return host_ip in ipaddress.ip_network(entry, strict=False)
         except ValueError:
             return False
-    bare = _strip_entry_port(entry).rstrip(".").lstrip(".")
+    split = _split_entry_host_port(entry)
+    if split is None:
+        return False
+    raw_host, entry_port = split
+    if entry_port is not None and port != entry_port:
+        return False
+    bare = raw_host.rstrip(".").lstrip(".")
     if not bare:
         return False
-    return normalized == bare or (host_ip is None and normalized.endswith(f".{bare}"))
+    if host_ip is not None:
+        try:
+            return host_ip == ipaddress.ip_address(bare)
+        except ValueError:
+            return False
+    return normalized == bare or normalized.endswith(f".{bare}")
 
 
-def _matches_no_proxy(host: str, entries: tuple[str, ...]) -> bool:
+def _matches_no_proxy(host: str, entries: tuple[str, ...], port: int | None = None) -> bool:
     normalized = _normalize_host(host)
     if not normalized or not entries:
         return False
@@ -207,11 +236,12 @@ def _matches_no_proxy(host: str, entries: tuple[str, ...]) -> bool:
         host_ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(normalized)
     except ValueError:
         host_ip = None
-    return any(_entry_matches_host(entry, normalized, host_ip) for entry in entries)
+    return any(_entry_matches_host(entry, normalized, port, host_ip) for entry in entries)
 
 
 def _bypass_upstream(
     host: str,
+    port: int | None = None,
     internal_hosts: frozenset[str] = INTERNAL_HOSTS,
     no_proxy_entries: tuple[str, ...] | None = None,
 ) -> bool:
@@ -222,7 +252,7 @@ def _bypass_upstream(
     if normalized in internal_hosts or ("." not in normalized and ":" not in normalized):
         return True
     entries = NO_PROXY_ENTRIES if no_proxy_entries is None else no_proxy_entries
-    return _matches_no_proxy(normalized, entries)
+    return _matches_no_proxy(normalized, entries, port=port)
 
 
 def _load_config(env: Mapping[str, str] | None = None) -> UpstreamConfig | None:
@@ -267,16 +297,42 @@ def running() -> None:
         sys.exit(2)
 
 
+def http_connect(flow: http.HTTPFlow) -> None:
+    if UPSTREAM is None:
+        return
+    if _bypass_upstream(flow.request.host, flow.request.port):
+        flow.request.headers.pop("Proxy-Authorization", None)
+
+
+def next_layer(data: layer.NextLayer) -> None:
+    if UPSTREAM is None:
+        return
+    server = data.context.server
+    address = server.address
+    if not address or not _bypass_upstream(address[0], address[1]):
+        return
+    # Detach the upstream CONNECT tunnel layer before the child layer opens a socket so bypassed internal and
+    # NO_PROXY hosts connect directly even when `--ignore-hosts` passes TLS through TCPLayer without `request()`.
+    for proxy_layer in reversed(data.context.layers):
+        if isinstance(proxy_layer, _upstream_proxy.HttpUpstreamProxy) and proxy_layer.conn is server:
+            proxy_layer.conn = connection.Server(address=None)
+            server.via = None
+            break
+
+
 def _route_upstream(flow: http.HTTPFlow) -> None:
     if UPSTREAM is None:
         return
-    target_host = flow.request.host.lower()
-    desired_via = None if _bypass_upstream(target_host) else UPSTREAM.for_scheme(flow.request.scheme).via
+    desired_via = (
+        None if _bypass_upstream(flow.request.host, flow.request.port) else UPSTREAM.for_scheme(flow.request.scheme).via
+    )
     if flow.server_conn.via != desired_via:
         if getattr(flow.server_conn, "connected", False):
             flow.server_conn = connection.Server(address=flow.server_conn.address)
         flow.server_conn.via = desired_via
-    if desired_via is None:
+    if desired_via is None or flow.request.scheme.lower() != "http":
+        if not (flow.request.is_http2 or flow.request.is_http3):
+            flow.request.authority = ""
         flow.request.headers.pop("Proxy-Authorization", None)
 
 
