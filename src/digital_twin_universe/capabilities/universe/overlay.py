@@ -52,7 +52,6 @@ CA_ENVIRONMENT = (
     "CURL_CA_BUNDLE",
 )
 NO_PROXY = f"localhost,127.0.0.1,::1,{GIT_SERVICE},{GATEWAY_SERVICE}"
-PROXY_ENV_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
 
 
 class Overlay(NamedTuple):
@@ -297,9 +296,7 @@ def _trust_environment(name: str, profile: Profile) -> dict[str, str]:
 
 
 def _docker_client_injects_proxy() -> bool:
-    """Whether ambient proxy env or Docker client config injects lowercase proxy defaults into containers."""
-    if any(os.environ.get(name, "").strip() for name in PROXY_ENV_VARS):
-        return True
+    """Whether Docker client config.json injects lowercase proxy defaults into containers."""
     config_dir = Path(os.environ["DOCKER_CONFIG"]) if os.environ.get("DOCKER_CONFIG") else Path.home() / ".docker"
     try:
         data = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))

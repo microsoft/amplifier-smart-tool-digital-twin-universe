@@ -217,10 +217,14 @@ def _clear_host_proxy_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     return docker_config
 
 
+@pytest.mark.parametrize("ambient_env", [False, True])
 def test_overlay_on_non_proxied_host_emits_only_uppercase_proxy_vars(
-    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, ambient_env: bool
 ) -> None:
     _clear_host_proxy_config(tmp_path, monkeypatch)
+    if ambient_env:
+        monkeypatch.setenv("HTTP_PROXY", "http://172.30.0.1:1080")
+        monkeypatch.setenv("HTTPS_PROXY", "http://172.30.0.1:1080")
     monkeypatch.setattr(overlay.repository_snapshot, "export", lambda source, destination: None)
     repo = tmp_path / "demo"
     repo.mkdir()
@@ -255,18 +259,14 @@ def test_overlay_on_non_proxied_host_emits_only_uppercase_proxy_vars(
     assert "no_proxy" not in build_args
 
 
-@pytest.mark.parametrize("source", ["docker_config", "ambient_env"])
 def test_overlay_on_proxied_host_emits_both_proxy_cases(
-    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch, source: str
+    tmp_path: Path, state_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     docker_config = _clear_host_proxy_config(tmp_path, monkeypatch)
-    if source == "docker_config":
-        (docker_config / "config.json").write_text(
-            json.dumps({"proxies": {"default": {"httpProxy": "http://172.30.0.1:1080"}}}),
-            encoding="utf-8",
-        )
-    else:
-        monkeypatch.setenv("HTTPS_PROXY", "http://172.30.0.1:1080")
+    (docker_config / "config.json").write_text(
+        json.dumps({"proxies": {"default": {"httpProxy": "http://172.30.0.1:1080"}}}),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(overlay.repository_snapshot, "export", lambda source, destination: None)
     repo = tmp_path / "demo"
     repo.mkdir()
