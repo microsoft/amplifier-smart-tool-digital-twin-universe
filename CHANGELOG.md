@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.8.6 (2026-12-23)
+
+- Chain the `mitmproxy` gateway to `HTTPS_PROXY`/`HTTP_PROXY` when container proxy variables are set, while bypassing the upstream proxy for internal Compose services and `NO_PROXY` hosts (including port-qualified entries and tunnelled HTTPS `CONNECT` flows), stripping proxy credentials and absolute-form authority on direct/HTTPS origin traffic, and failing closed on malformed upstream proxy URLs.
+- Override lowercase proxy variables (`http_proxy`, `https_proxy`, `no_proxy`) in the gateway overlay's service environments and build args when Docker client proxy defaults are configured, while leaving non-proxied hosts unchanged.
+
 ## 0.8.5 (2026-12-22)
 
 - Disable HTTP proxying (`-Y off`, plus clearing `HTTP_PROXY`/`http_proxy` in shell probes) on all Alpine BusyBox `wget` loopback healthchecks and readiness polls (`web-site`, `web-tester`, and Gitea repository bootstrap/healthcheck), because BusyBox `wget` ignores `NO_PROXY`.

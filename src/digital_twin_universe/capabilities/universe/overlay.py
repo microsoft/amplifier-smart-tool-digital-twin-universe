@@ -8,6 +8,7 @@ the host names extra CA files, the overlay still mounts the CA bundle into every
 
 from collections.abc import Iterable
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -198,6 +199,7 @@ def _gateway_service(assets: Path, profile: Profile, published: int) -> dict[str
     x_dtu = profile.x_dtu
     rules = _rules(profile)
     allow = _allowed(x_dtu, rules)
+    internal_hosts = _internal_hosts(profile)
     return {
         "image": "mitmproxy/mitmproxy:12.1.2",
         # Published for image builds alone: BuildKit's default builder joins no Compose network, so a build reaches
@@ -207,6 +209,7 @@ def _gateway_service(assets: Path, profile: Profile, published: int) -> dict[str
         "environment": {
             "DTU_RULES": json.dumps(rules),
             "DTU_ALLOW": json.dumps(allow),
+            "DTU_INTERNAL_HOSTS": json.dumps(internal_hosts),
         },
         "command": [
             "mitmdump",
@@ -260,10 +263,12 @@ def _wiring(
         build: dict[str, Any] = {"additional_contexts": {CA_CONTEXT: str(ca_path.parent)}}
         if gateway:
             # A build sees the proxy without asking, since BuildKit predefines it.
-            build |= {
-                "args": {"HTTP_PROXY": build_proxy, "HTTPS_PROXY": build_proxy, "NO_PROXY": "localhost,127.0.0.1,::1"},
-                "network": "host",
-            }
+            build_no_proxy = "localhost,127.0.0.1,::1"
+            build_args = {"HTTP_PROXY": build_proxy, "HTTPS_PROXY": build_proxy, "NO_PROXY": build_no_proxy}
+            if _docker_client_injects_proxy():
+                # Override lowercase proxy defaults injected by Docker client config so builds still use the gateway.
+                build_args |= {"http_proxy": build_proxy, "https_proxy": build_proxy, "no_proxy": build_no_proxy}
+            build |= {"args": build_args, "network": "host"}
             if not profile.config["services"][name].get("image"):
                 # The name Compose would give the image anyway, written down so that Buildx Bake, which `launch`
                 # builds these with, tags the image Compose then runs.
@@ -290,15 +295,35 @@ def _trust_environment(name: str, profile: Profile) -> dict[str, str]:
     return environment
 
 
+def _docker_client_injects_proxy() -> bool:
+    """Whether Docker client config.json injects lowercase proxy defaults into containers."""
+    config_dir = Path(os.environ["DOCKER_CONFIG"]) if os.environ.get("DOCKER_CONFIG") else Path.home() / ".docker"
+    try:
+        data = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    proxies = data.get("proxies") if isinstance(data, dict) else None
+    if not isinstance(proxies, dict):
+        return False
+    return any(
+        isinstance(entry, dict) and bool(str(entry.get("httpProxy") or entry.get("httpsProxy") or "").strip())
+        for entry in proxies.values()
+    )
+
+
 def _proxy_environment(profile: Profile) -> dict[str, str]:
     """The gateway as every client's proxy, and what makes the clients that need telling use it."""
+    gateway_url = _gateway_url()
     environment = {
         # Node makes no use of a proxy variable unless it is told to, and has read this one since Node 24.
         "NODE_USE_ENV_PROXY": "1",
-        "HTTP_PROXY": _gateway_url(),
-        "HTTPS_PROXY": _gateway_url(),
+        "HTTP_PROXY": gateway_url,
+        "HTTPS_PROXY": gateway_url,
         "NO_PROXY": NO_PROXY,
     }
+    if _docker_client_injects_proxy():
+        # Override lowercase proxy defaults injected by Docker client config so tools never bypass the gateway.
+        environment |= {"http_proxy": gateway_url, "https_proxy": gateway_url, "no_proxy": NO_PROXY}
     if _rewrites_github(profile.x_dtu):
         # uv reaches a GitHub repository through api.github.com, which is a different host and not rewritten.
         environment["UV_NO_GITHUB_FAST_PATH"] = "true"
@@ -344,6 +369,14 @@ def _allowed(x_dtu: XDtu, rules: list[dict[str, str]]) -> list[str]:
     if not x_dtu.allow:
         return []
     return sorted({*(host.lower() for host in x_dtu.allow), *(rule["host"] for rule in rules)})
+
+
+def _internal_hosts(profile: Profile) -> list[str]:
+    """Compose service names on the universe's network; traffic to them bypasses any upstream proxy."""
+    hosts = {GATEWAY_SERVICE, *(name.lower() for name in profile.services)}
+    if profile.x_dtu.repositories:
+        hosts.add(GIT_SERVICE)
+    return sorted(hosts)
 
 
 def _served(profile_path: Path, repositories: Iterable[Repository]) -> dict[str, Path]:
